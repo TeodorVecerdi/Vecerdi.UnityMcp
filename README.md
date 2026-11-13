@@ -27,7 +27,7 @@ on the bridge, is in [`Bridge~/README.md`](Bridge~/README.md).
   [`Vecerdi.Extensions.DependencyInjection`](https://github.com/TeodorVecerdi/Vecerdi.Extensions.DependencyInjection)
   (`Lifetime/`, no references of its own), which suspends the server on a code reload and stops it on quit
 - The `WebSocketSharp-netstandard` NuGet package (e.g. via NuGetForUnity) for the editor-side WebSocket server
-- The **.NET 10 SDK** to build the bridge, and **PowerShell 7** for its publish script
+- The **.NET 11 SDK** to build the bridge, and **PowerShell 7** for its publish script
 
 ## Installation
 
