@@ -54,10 +54,10 @@ public sealed class McpCommandRegistry {
     public bool HasCommand(string command) => m_Handlers.ContainsKey(command);
 
     /// <summary>Get all registered command names.</summary>
-    public IEnumerable<string> GetCommands() => m_Handlers.Keys;
+    public IEnumerable<string> Commands => m_Handlers.Keys;
 
     /// <summary>Get all registered handlers (for tool discovery).</summary>
-    public IEnumerable<IMcpCommandHandler> GetHandlers() => m_Handlers.Values;
+    public IEnumerable<IMcpCommandHandler> Handlers => m_Handlers.Values;
 
     /// <summary>Execute a command request.</summary>
     public McpResponse Execute(McpRequest request) {
@@ -70,7 +70,7 @@ public sealed class McpCommandRegistry {
                 request.Id,
                 McpErrorCodes.CommandNotFound,
                 $"Unknown command: {request.Command}",
-                new { availableCommands = GetCommands() }
+                new { availableCommands = Commands }
             );
         }
 
