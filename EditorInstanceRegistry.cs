@@ -64,21 +64,14 @@ public static class EditorInstanceRegistry {
     private const int MinPort = 9100;
     private const int MaxPort = 9200;
 
-    private static readonly string s_DiscoveryFilePath;
     private static readonly JsonSerializerOptions s_JsonOptions = new() {
         WriteIndented = true,
     };
 
-    static EditorInstanceRegistry() {
-        var tempPath = Path.GetTempPath();
-        var mcpDir = Path.Combine(tempPath, "unity-mcp");
-        s_DiscoveryFilePath = Path.Combine(mcpDir, "instances.json");
-    }
-
     /// <summary>
     /// Gets the path to the discovery file.
     /// </summary>
-    public static string DiscoveryFilePath => s_DiscoveryFilePath;
+    public static string DiscoveryFilePath { get; } = Path.Combine(Path.GetTempPath(), "unity-mcp", "instances.json");
 
     /// <summary>
     /// Finds an available port and registers this editor instance.
@@ -120,7 +113,7 @@ public static class EditorInstanceRegistry {
             Port = port,
             ProjectPath = currentProjectPath,
             ProjectName = Path.GetFileName(currentProjectPath),
-            ProcessId = Process.GetCurrentProcess().Id,
+            ProcessId = Environment.ProcessId,
             StartTime = DateTime.UtcNow,
             State = EditorInstanceState.Ready,
             StateChangedAt = DateTime.UtcNow,
@@ -140,7 +133,7 @@ public static class EditorInstanceRegistry {
     /// </summary>
     public static void UnregisterInstance(int port, ILogger? logger = null) {
         var instances = LoadInstances(logger);
-        var pid = Process.GetCurrentProcess().Id;
+        var pid = Environment.ProcessId;
 
         var removed = instances.RemoveAll(i => i.Port == port && i.ProcessId == pid);
 
@@ -157,7 +150,7 @@ public static class EditorInstanceRegistry {
     /// <param name="clearCompilationStartedAt">Forget the recorded compilation start (a reload that no compile led to).</param>
     public static void UpdateState(int port, string state, DateTime? compilationStartedAt = null, bool clearCompilationStartedAt = false, ILogger? logger = null) {
         var instances = LoadInstances(logger);
-        var pid = Process.GetCurrentProcess().Id;
+        var pid = Environment.ProcessId;
         var instance = instances.FirstOrDefault(i => i.Port == port && i.ProcessId == pid);
         if (instance is null) {
             return;
@@ -185,13 +178,13 @@ public static class EditorInstanceRegistry {
 
     private static List<EditorInstance> LoadInstances(ILogger? logger) {
         try {
-            if (!File.Exists(s_DiscoveryFilePath)) {
+            if (!File.Exists(DiscoveryFilePath)) {
                 return [];
             }
 
             // Delete sharing: another editor replaces this file by rename (see SaveInstances), which Windows refuses
             // while any reader holds it open without FILE_SHARE_DELETE. The open handle keeps reading the old document.
-            using var stream = new FileStream(s_DiscoveryFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var stream = new FileStream(DiscoveryFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             return JsonSerializer.Deserialize<List<EditorInstance>>(stream, s_JsonOptions) ?? [];
         } catch (Exception ex) {
             logger?.LogWarning(ex, "Failed to load discovery file");
@@ -200,9 +193,9 @@ public static class EditorInstanceRegistry {
     }
 
     private static void SaveInstances(List<EditorInstance> instances, ILogger? logger) {
-        var tempPath = s_DiscoveryFilePath + "." + Process.GetCurrentProcess().Id + ".tmp";
+        var tempPath = DiscoveryFilePath + "." + Environment.ProcessId + ".tmp";
         try {
-            var directory = Path.GetDirectoryName(s_DiscoveryFilePath);
+            var directory = Path.GetDirectoryName(DiscoveryFilePath);
             if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory)) {
                 Directory.CreateDirectory(directory);
             }
@@ -214,12 +207,12 @@ public static class EditorInstanceRegistry {
 
             // The replace fails while anything holds the file open without delete sharing. Our own readers share
             // delete, but scanners and indexers open files too, briefly - so retry for a moment before giving up.
-            for (var attempt = 0; ; attempt++) {
+            for (var attempt = 0;; attempt++) {
                 try {
-                    if (File.Exists(s_DiscoveryFilePath)) {
-                        File.Replace(tempPath, s_DiscoveryFilePath, destinationBackupFileName: null);
+                    if (File.Exists(DiscoveryFilePath)) {
+                        File.Replace(tempPath, DiscoveryFilePath, destinationBackupFileName: null);
                     } else {
-                        File.Move(tempPath, s_DiscoveryFilePath);
+                        File.Move(tempPath, DiscoveryFilePath);
                     }
 
                     break;

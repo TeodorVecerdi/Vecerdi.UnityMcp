@@ -14,7 +14,7 @@ public sealed class BridgeListToolsCommand(McpCommandRegistry registry) : IMcpCo
 
     public McpResponse Execute(McpRequest request) {
         var tools = new List<object>();
-        foreach (var handler in registry.GetHandlers()) {
+        foreach (var handler in registry.Handlers) {
             if (handler is not IMcpToolProvider provider) {
                 continue;
             }

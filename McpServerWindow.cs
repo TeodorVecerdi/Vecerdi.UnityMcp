@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
@@ -122,7 +121,7 @@ public sealed class McpServerWindow : EditorWindow {
                 DrawRow("Pending invocations", pending.ToString());
             }
 
-            DrawRow("Process", $"{Process.GetCurrentProcess().Id}");
+            DrawRow("Process", $"{Environment.ProcessId}");
 
             EditorGUILayout.Space(4);
             using (new EditorGUILayout.HorizontalScope()) {

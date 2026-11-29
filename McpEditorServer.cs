@@ -35,7 +35,7 @@ public sealed class McpEditorServer {
     public static (int Count, int Dropped) LogBufferStats => s_Instance is { } server ? (server.m_LogBuffer.Count, server.m_LogBuffer.DroppedSinceStart) : (0, 0);
 
     /// <summary>Every registered command handler, for display; those implementing <see cref="IMcpToolProvider"/> are exposed to agents as tools.</summary>
-    public static IEnumerable<IMcpCommandHandler> RegisteredHandlers => s_Instance?.m_Commands.GetHandlers() ?? [];
+    public static IEnumerable<IMcpCommandHandler> RegisteredHandlers => s_Instance?.m_Commands.Handlers ?? [];
 
     private readonly McpCommandRegistry m_Commands = new();
     private readonly LogBuffer m_LogBuffer = new();
