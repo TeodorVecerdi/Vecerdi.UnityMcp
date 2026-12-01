@@ -1,5 +1,4 @@
 using UnityEditor;
-using UnityEditor.Compilation;
 using Vecerdi.UnityMcp.Protocol;
 
 namespace Vecerdi.UnityMcp.Commands;
@@ -17,7 +16,7 @@ public sealed class BridgeRecompileCommand : IMcpCommandHandler {
         }
 
         AssetDatabase.Refresh();
-        CompilationPipeline.RequestScriptCompilation();
+        ScriptCompilationRequest.Request("Unity MCP recompile");
         return McpResponse.Ok(request.Id, new {
             refreshed = true,
             requested = true,
