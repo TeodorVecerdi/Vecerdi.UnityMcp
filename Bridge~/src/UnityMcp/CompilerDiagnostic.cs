@@ -49,21 +49,42 @@ public sealed record CompilerDiagnostic {
         @"^\s*(?<severity>error|warning)\s+(?<code>[A-Za-z]+\d+):\s*(?<message>.*)$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
+    // Unity's MSBuild compilation mode (-enable-msbuild) logs a diagnostic on two lines:
+    //   Error CS0029(4,35): D:\Project\Assets\Scripts\Foo.cs
+    //   Cannot implicitly convert type 'string' to 'int'
+    private static readonly Regex s_MSBuildModePattern = new(
+        @"^\s*(?<severity>Error|Warning)\s+(?<code>[A-Za-z]+\d+)\((?<line>\d+),(?<col>\d+)\):\s*(?<file>.+?)\s*$",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
     // Trailing " [C:\path\Thing.csproj]" annotation that MSBuild appends to messages.
     private static readonly Regex s_AssemblySuffix = new(
         @"\s*\[(?<assembly>[^\]]+\.csproj)\]\s*$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     /// <summary>
-    /// Attempt to parse a single console log message into a structured diagnostic. Only the first line
-    /// of a multi-line message is inspected (Unity puts the diagnostic on the first line and appends a
-    /// stack trace / caret afterwards).
+    /// Attempt to parse a single console log message into a structured diagnostic. Unity puts the
+    /// diagnostic on the first line and appends a stack trace / caret afterwards, so only that line is
+    /// inspected, except in the MSBuild compilation mode, which puts the message on the second line.
     /// </summary>
     public static bool TryParse(string? logMessage, out CompilerDiagnostic diagnostic) {
         diagnostic = null!;
         if (string.IsNullOrWhiteSpace(logMessage)) return false;
 
         var firstLine = FirstLine(logMessage);
+
+        var msbuildMode = s_MSBuildModePattern.Match(firstLine);
+        if (msbuildMode.Success) {
+            diagnostic = new CompilerDiagnostic {
+                File = ToProjectPath(msbuildMode.Groups["file"].Value),
+                Line = ParseInt(msbuildMode.Groups["line"].Value),
+                Column = ParseInt(msbuildMode.Groups["col"].Value),
+                Severity = msbuildMode.Groups["severity"].Value.ToLowerInvariant(),
+                Code = msbuildMode.Groups["code"].Value,
+                Message = SecondLine(logMessage),
+                Raw = logMessage,
+            };
+            return true;
+        }
 
         var located = s_LocatedPattern.Match(firstLine);
         if (located.Success) {
@@ -125,6 +146,26 @@ public sealed record CompilerDiagnostic {
     private static string FirstLine(string text) {
         var newline = text.IndexOfAny(['\r', '\n']);
         return newline < 0 ? text : text[..newline];
+    }
+
+    private static string SecondLine(string text) {
+        var lines = text.Split(['\r', '\n'], 3, StringSplitOptions.RemoveEmptyEntries);
+        return lines.Length > 1 ? lines[1].Trim() : string.Empty;
+    }
+
+    // The MSBuild compilation mode reports absolute paths. From the folder that every Unity project has, the path
+    // reads the way Unity's default pipeline reports it (Assets/Scripts/Foo.cs), and is a good deal shorter.
+    private static string ToProjectPath(string path) {
+        ReadOnlySpan<string> projectFolders = ["Assets", "Packages", "Library"];
+        var start = -1;
+        foreach (var folder in projectFolders) {
+            foreach (var separator in (ReadOnlySpan<char>)['\\', '/']) {
+                var index = path.IndexOf($"{separator}{folder}{separator}", StringComparison.OrdinalIgnoreCase);
+                if (index >= 0 && (start < 0 || index < start)) start = index;
+            }
+        }
+
+        return start < 0 ? path.Trim() : path[(start + 1)..].Trim().Replace('\\', '/');
     }
 
     private static int? ParseInt(string value) => int.TryParse(value, out var parsed) ? parsed : null;

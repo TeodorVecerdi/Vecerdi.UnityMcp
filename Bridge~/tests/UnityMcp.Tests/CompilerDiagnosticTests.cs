@@ -91,4 +91,38 @@ public sealed class CompilerDiagnosticTests {
         CompilerDiagnostic.TryParse("error CS0006: missing metadata", out var diagnostic);
         Assert.Equal("error CS0006: missing metadata", diagnostic.ToDisplayLine());
     }
+
+    [Fact]
+    public void TryParse_MSBuildModeError_ReadsTheMessageFromTheSecondLine() {
+        var ok = CompilerDiagnostic.TryParse(
+            "Error CS0029(4,35): D:\\dev\\project\\Assets\\Scripts\\App.Editor\\Probe.cs\nCannot implicitly convert type 'string' to 'int'",
+            out var diagnostic);
+
+        Assert.True(ok);
+        Assert.Equal("Assets/Scripts/App.Editor/Probe.cs", diagnostic.File);
+        Assert.Equal(4, diagnostic.Line);
+        Assert.Equal(35, diagnostic.Column);
+        Assert.Equal("error", diagnostic.Severity);
+        Assert.Equal("CS0029", diagnostic.Code);
+        Assert.Equal("Cannot implicitly convert type 'string' to 'int'", diagnostic.Message);
+        Assert.Equal(
+            "Assets/Scripts/App.Editor/Probe.cs(4,35): error CS0029: Cannot implicitly convert type 'string' to 'int'",
+            diagnostic.ToDisplayLine());
+    }
+
+    [Theory]
+    [InlineData(@"D:\dev\project\Library\PackageCache\com.unity.ugui@a8ea7ff18d12\Runtime\Foo.cs", "Library/PackageCache/com.unity.ugui@a8ea7ff18d12/Runtime/Foo.cs")]
+    [InlineData(@"D:\dev\project\Packages\com.example\Runtime\Foo.cs", "Packages/com.example/Runtime/Foo.cs")]
+    [InlineData(@"D:\somewhere\else\Foo.cs", @"D:\somewhere\else\Foo.cs")]
+    public void TryParse_MSBuildModePath_StartsAtTheProjectFolder(string reported, string expected) {
+        Assert.True(CompilerDiagnostic.TryParse($"Error CS0103({1},{2}): {reported}\r\nThe name 'x' does not exist", out var diagnostic));
+        Assert.Equal(expected, diagnostic.File);
+        Assert.Equal("The name 'x' does not exist", diagnostic.Message);
+    }
+
+    [Fact]
+    public void TryParse_MSBuildModeHostError_IsNotACompilerDiagnostic() {
+        // The build host reports its own failures in the same two-line shape, without a diagnostic code.
+        Assert.False(CompilerDiagnostic.TryParse("Error (0,0): System.Private.CoreLib\nA task was canceled.", out _));
+    }
 }

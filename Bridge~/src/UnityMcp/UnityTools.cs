@@ -239,16 +239,33 @@ public sealed class UnityTools(UnityConnectionPool pool) {
         sb.AppendLine($"Compilation FAILED with {total} new error(s):");
         sb.AppendLine();
 
-        foreach (var diagnostic in diagnostics) {
+        // One missing type or analyzer can produce hundreds of errors. The first ones show what is wrong and
+        // the counts by code show how far it spreads; listing the rest only costs the caller tokens.
+        foreach (var diagnostic in diagnostics.Take(MaxListedDiagnostics)) {
             sb.AppendLine(diagnostic.ToDisplayLine());
         }
 
-        foreach (var record in otherErrors) {
+        if (diagnostics.Count > MaxListedDiagnostics) {
+            var byCode = diagnostics
+                .GroupBy(diagnostic => diagnostic.Code ?? "no code")
+                .OrderByDescending(group => group.Count())
+                .Select(group => $"{group.Key} x{group.Count()}");
+            sb.AppendLine($"... and {diagnostics.Count - MaxListedDiagnostics} more compiler error(s), not listed. All {diagnostics.Count} by code: {string.Join(", ", byCode)}.");
+        }
+
+        foreach (var record in otherErrors.Take(MaxListedOtherErrors)) {
             sb.AppendLine($"[{record.Level.ToUpperInvariant()}] {record.Message}");
+        }
+
+        if (otherErrors.Count > MaxListedOtherErrors) {
+            sb.AppendLine($"... and {otherErrors.Count - MaxListedOtherErrors} more error(s) that are not compiler diagnostics, not listed. Read them with 'get_logs'.");
         }
 
         return Error(sb.ToString());
     }
+
+    private const int MaxListedDiagnostics = 30;
+    private const int MaxListedOtherErrors = 10;
 
     /// <summary>
     /// Refresh the Unity Asset Database to detect external file changes, and report whether the refresh
