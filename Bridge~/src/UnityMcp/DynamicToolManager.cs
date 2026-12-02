@@ -80,6 +80,8 @@ public sealed class DynamicToolManager(UnityConnectionPool pool, IServiceProvide
 
         await m_RefreshLock.WaitAsync(ct);
         try {
+            // The collection raises tools/list_changed on every add and remove; one per refresh is enough.
+            using var batch = collection.DeferChangedEvents();
             var incomingByName = discovered.ToDictionary(tool => tool.ProtocolTool.Name, StringComparer.Ordinal);
 
             // Drop dynamic tools the editor no longer advertises.

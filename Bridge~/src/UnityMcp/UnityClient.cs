@@ -66,34 +66,10 @@ public sealed class UnityClient : IUnityConnection {
     public event Action? ConnectionLost;
 
     public async Task ConnectAsync(CancellationToken ct = default) {
-        var opened = false;
+        bool opened;
         await m_LifecycleLock.WaitAsync(ct);
         try {
-            if (m_WebSocket?.State == WebSocketState.Open) return;
-
-            await DisconnectCoreAsync();
-
-            ClientWebSocket? webSocket = null;
-            CancellationTokenSource? receiveCts = null;
-
-            try {
-                webSocket = new ClientWebSocket();
-                await webSocket.ConnectAsync(new Uri(m_Uri), ct);
-
-                receiveCts = new CancellationTokenSource();
-                var receiveTask = ReceiveLoopAsync(webSocket, receiveCts.Token);
-
-                m_WebSocket = webSocket;
-                m_ReceiveCts = receiveCts;
-                m_ReceiveTask = receiveTask;
-
-                webSocket = null;
-                receiveCts = null;
-                opened = true;
-            } finally {
-                webSocket?.Dispose();
-                receiveCts?.Dispose();
-            }
+            opened = await ConnectCoreAsync(ct);
         } finally {
             m_LifecycleLock.Release();
         }
@@ -101,6 +77,35 @@ public sealed class UnityClient : IUnityConnection {
         // Raised outside the lifecycle lock: handlers may immediately send on this connection.
         if (opened) {
             Connected?.Invoke();
+        }
+    }
+
+    /// <summary>Open the socket unless it is open already. Call under the lifecycle lock; true when it opened one.</summary>
+    private async Task<bool> ConnectCoreAsync(CancellationToken ct) {
+        if (m_WebSocket?.State == WebSocketState.Open) return false;
+
+        await DisconnectCoreAsync();
+
+        ClientWebSocket? webSocket = null;
+        CancellationTokenSource? receiveCts = null;
+
+        try {
+            webSocket = new ClientWebSocket();
+            await webSocket.ConnectAsync(new Uri(m_Uri), ct);
+
+            receiveCts = new CancellationTokenSource();
+            var receiveTask = ReceiveLoopAsync(webSocket, receiveCts.Token);
+
+            m_WebSocket = webSocket;
+            m_ReceiveCts = receiveCts;
+            m_ReceiveTask = receiveTask;
+
+            webSocket = null;
+            receiveCts = null;
+            return true;
+        } finally {
+            webSocket?.Dispose();
+            receiveCts?.Dispose();
         }
     }
 
@@ -139,12 +144,24 @@ public sealed class UnityClient : IUnityConnection {
     }
 
     public async Task<UnityResponse> SendAsync(string command, object? parameters = null, CancellationToken ct = default) {
+        var reopened = false;
         await m_LifecycleLock.WaitAsync(ct);
         try {
-            var webSocket = m_WebSocket;
-            if (webSocket?.State != WebSocketState.Open) {
-                throw new InvalidOperationException("Not connected to Unity. Call ConnectAsync first.");
+            if (m_WebSocket?.State != WebSocketState.Open) {
+                // The editor closed the connection after the caller acquired it, often while another request held the
+                // lock (a CoreCLR editor drops a connection whose first message beats its OnOpen, #678). Nothing has
+                // been sent, so reopening and sending is safe for any command. If reopening fails, the editor is
+                // reloading or gone, and the caller's own handling of a lost connection applies.
+                try {
+                    reopened = await ConnectCoreAsync(ct);
+                } catch (Exception ex) when (ex is not OperationCanceledException) {
+                    throw new UnityConnectionLostException(
+                        $"The connection to Unity closed before '{command}' was sent, and reopening it failed: {ex.Message}. " +
+                        "The command did not run.");
+                }
             }
+
+            var webSocket = m_WebSocket!;
 
             var requestId = Interlocked.Increment(ref m_RequestId).ToString();
             var request = new UnityRequest {
@@ -193,6 +210,9 @@ public sealed class UnityClient : IUnityConnection {
             }
         } finally {
             m_LifecycleLock.Release();
+            if (reopened) {
+                Connected?.Invoke();
+            }
         }
     }
 
