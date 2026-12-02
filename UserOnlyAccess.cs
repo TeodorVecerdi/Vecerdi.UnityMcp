@@ -8,6 +8,7 @@ using System.Security.Principal;
 using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 #endif
 
 namespace Vecerdi.UnityMcp;
@@ -114,18 +115,22 @@ internal static class UserOnlyAccess {
         return stdout;
     }
 
+    // The path goes over as NUL-terminated UTF-8 bytes, which is what Mono's default string marshaling produces on
+    // Unix, so the encoding doesn't hang on the runtime's default.
     [DllImport("libc", SetLastError = true)]
-    private static extern int chmod(string path, uint mode);
+    private static extern int chmod(byte[] path, uint mode);
+
+    private static int Chmod(string path, uint mode) => chmod(Encoding.UTF8.GetBytes(path + '\0'), mode);
 
     private static void RestrictUnix(string directory) {
         const uint ownerOnlyDirectory = 0x1C0; // 0700
         const uint ownerReadWrite = 0x180; // 0600
-        if (chmod(directory, ownerOnlyDirectory) != 0) {
+        if (Chmod(directory, ownerOnlyDirectory) != 0) {
             throw new IOException($"chmod failed on '{directory}' (errno {Marshal.GetLastWin32Error()}).");
         }
 
         foreach (var file in Directory.EnumerateFiles(directory)) {
-            if (chmod(file, ownerReadWrite) != 0) {
+            if (Chmod(file, ownerReadWrite) != 0) {
                 throw new IOException($"chmod failed on '{file}' (errno {Marshal.GetLastWin32Error()}).");
             }
         }
