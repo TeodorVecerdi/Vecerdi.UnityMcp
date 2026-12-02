@@ -59,6 +59,11 @@ public sealed class McpEditorServer {
             return;
         }
 
+        // Test runs and invocation outcomes carried across the reload that just happened (#556), and the observer that
+        // records every test run in the editor (#606).
+        McpTestRunStore.Initialize();
+        PendingInvocationRegistry.Initialize();
+
         // Auto-start on editor load - use both delayCall and update to ensure
         // server starts even if editor doesn't have focus
         EditorApplication.delayCall += TryStartServer;
@@ -98,6 +103,10 @@ public sealed class McpEditorServer {
     private static void OnEditorUpdate() {
         // Process pending requests on main thread
         ProcessPendingRequests();
+
+        // Record invocations that finished since the last update, while their results are fresh.
+        PendingInvocationRegistry.Sweep();
+        McpTestRunStore.OnEditorUpdate();
 
         // Try to start server if not yet started (handles case where editor wasn't focused)
         if (!s_StartupAttempted) {
