@@ -94,8 +94,9 @@ Built into the bridge, because they need its orchestration or state:
 |------|-------------|
 | `sync_and_compile` | **The default "make my edits take effect" call.** Refresh, recompile, wait out the domain reload, and return fresh diagnostics, as one operation |
 | `refresh_assets` | Refresh the asset database and report whether that triggered a compile (prefer `sync_and_compile` for code changes) |
-| `invoke_managed_method` | Invoke a managed method via reflection with JSON arguments. Async results (Task, ValueTask, UniTask, Awaitable) are awaited up to `waitMs`, then backgrounded |
-| `run_tests` | Run tests with filters, optionally waiting for completion |
+| `invoke_managed_method` | Invoke a managed method via reflection with JSON arguments. Async results (Task, ValueTask, UniTask, Awaitable) are awaited without blocking the editor |
+| `run_tests` | Run tests with filters and return the summary |
+| `get_background_result` | Outcome of a call made with `background: true`, for clients without MCP tasks |
 | `list_editors` | List the running editors and their ports |
 
 Advertised by the editor (the live set is whatever the connected editor exposes):
@@ -108,7 +109,7 @@ Advertised by the editor (the live set is whatever the connected editor exposes)
 | `cancel_test_run` | Cancel an active test run |
 | `get_play_mode_state` / `set_play_mode` | Query, enter or exit play mode |
 | `execute_menu_item` | Execute a menu item by path |
-| `get_invocation_result` | Poll a backgrounded `invoke_managed_method` call |
+| `get_invocation_result` | Outcome of an `invoke_managed_method` call by its invocation id (the bridge polls it itself; `get_background_result` covers the same ground) |
 
 ## How the tools behave
 
@@ -129,17 +130,25 @@ Advertised by the editor (the live set is whatever the connected editor exposes)
 - **Choosing an editor:** a call with no `port` goes to the only running editor; with several running,
   it fails and lists their ports. There is no default to select: every agent of a session shares one
   bridge process, so one agent's default would redirect the others' calls.
-- **Per-editor state:** the "latest" test run is tracked per editor and is undefined across a domain
-  reload. Pass the `runId` from `run_tests` to be safe.
+- **Per-editor state:** each editor keeps its last 20 test runs and 50 invocation outcomes, across domain
+  reloads, until it quits. Work a reload cut off reads `interrupted`.
+- **Background calls:** `sync_and_compile`, `run_tests` and `invoke_managed_method` take `background: true`
+  and then return at once. To a client that declares the MCP tasks extension on the request (Claude Code's
+  main conversation), the call becomes a task: it shows in `/tasks`, reports progress, can be cancelled
+  (test runs only) and wakes the model when it ends. Any other client (a subagent, an older protocol
+  revision) gets a `taskId` to pass to `get_background_result`. The id names the editor and its handle
+  (`9100-test-<runId>`, `9100-inv-<invocationId>`, `9100-compile-<start time>`), so the bridge keeps no
+  task state and a resumed session's new bridge process can still answer for an old id. A task whose
+  editor quit, or whose record the editor no longer has, ends as failed with the reason.
 - **Main-thread execution:** the editor processes ~10 queued commands per frame on the main thread, so
   a slow `invoke_managed_method` stalls other queued calls to that editor. Calls are serialized, not
   parallel.
-- **Async invokes never deadlock:** `invoke_managed_method` waits at most `waitMs` (default 2 s) for an
-  async result (`Task`, `ValueTask`, `UniTask` or Unity's `Awaitable`, generic or not), then returns
-  `{pending: true, invocationId}` and lets the main thread resume. That is what allows main-thread-bound
-  continuations (UniTask/PlayerLoop, Awaitable, the Unity sync context) to complete. Poll
-  `get_invocation_result` for the outcome (handed out once; entries expire after ~1 h or on domain
-  reload).
+- **Async invokes never deadlock:** the editor waits at most 2 s on its main thread for an async result
+  (`Task`, `ValueTask`, `UniTask` or Unity's `Awaitable`, generic or not), then lets the main thread
+  resume and hands the bridge an invocation id. That is what allows main-thread-bound continuations
+  (UniTask/PlayerLoop, Awaitable, the Unity sync context) to complete. The bridge polls for the outcome
+  itself, so the caller sees one call that returns the result; with `background: true` it returns at
+  once instead.
 - **Test filters:** `testNames` matches by prefix, so a class's full name runs all its methods. The
   result counts *matched-and-ran* separately from the whole-tree *discovered* count and echoes the
   resolved filter, so "5 passed" can't be mistaken for the wrong 5.

@@ -32,6 +32,11 @@ builder.Services.AddSingleton(new UnityConnectionPool());
 // the manager reconciles them into the server's tool collection whenever a connection (re)opens.
 builder.Services.AddSingleton<DynamicToolManager>();
 
+// Calls made with background: true (#555): read by their handle, and served as MCP tasks to clients that declare the
+// tasks extension.
+builder.Services.AddSingleton<BackgroundWork>();
+builder.Services.AddOptions<McpServerOptions>().Configure<BackgroundWork>(McpTasksEndpoint.Register);
+
 // Register MCP server with stdio transport and tools from this assembly
 builder.Services
     .AddMcpServer()

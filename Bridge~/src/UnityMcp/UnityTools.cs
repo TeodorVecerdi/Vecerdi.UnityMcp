@@ -11,9 +11,13 @@ namespace UnityMcp;
 /// MCP tools for interacting with Unity Editor.
 /// </summary>
 [McpServerToolType]
-public sealed class UnityTools(UnityConnectionPool pool) {
+public sealed class UnityTools(UnityConnectionPool pool, BackgroundWork work) {
     internal const string PortParamDescription =
         "Unity Editor port. Omit when one editor is running; required when several are (list_editors shows them).";
+
+    private const string BackgroundParamDescription =
+        "Return at once instead of waiting. The outcome arrives as a background task where the client supports them, " +
+        "and through get_background_result otherwise.";
 
     // Non-indented output: System.Text.Json's default encoder escapes '+', '<', '>', '&' and all non-ASCII to
     // \uXXXX, which mangles printable characters in returned strings. The relaxed encoder emits them verbatim.
@@ -37,6 +41,7 @@ public sealed class UnityTools(UnityConnectionPool pool) {
     /// </summary>
     [McpServerTool(Name = "sync_and_compile"), Description(SyncAndCompileDescription)]
     public async Task<CallToolResult> SyncAndCompile(
+        [Description(BackgroundParamDescription)] bool background = false,
         [Description(PortParamDescription)] int? port = null,
         CancellationToken ct = default
     ) {
@@ -51,6 +56,13 @@ public sealed class UnityTools(UnityConnectionPool pool) {
 
         var (unity, connectionError) = await EditorAvailability.AcquireAsync(pool, targetPort, ct);
         if (connectionError is not null) return Error(connectionError);
+
+        if (background) {
+            return work
+                .StartCompile(targetPort, jobCt => RunSyncAndCompileAsync(unity!, entryAtArrival, () => EditorDiscovery.FindEditorByPort(targetPort), jobCt))
+                .Started("Compiling in the background.");
+        }
+
         return await RunSyncAndCompileAsync(unity!, entryAtArrival, () => EditorDiscovery.FindEditorByPort(targetPort), ct);
     }
 
@@ -270,7 +282,7 @@ public sealed class UnityTools(UnityConnectionPool pool) {
         [Description(PortParamDescription)] int? port = null,
         CancellationToken ct = default
     ) {
-        var (unity, connectionError) = await ResolveConnectionAsync(port, ct);
+        var (unity, _, connectionError) = await ResolveConnectionAsync(port, ct);
         if (connectionError is not null) return connectionError;
         var response = await unity!.SendAsync("unity.bridge.refreshAssets", null, ct);
         if (ToErrorResult(response) is { } errorResult) return errorResult;
@@ -312,7 +324,7 @@ public sealed class UnityTools(UnityConnectionPool pool) {
     /// <summary>
     /// Invoke any managed method in the Unity process via reflection.
     /// </summary>
-    [McpServerTool(Name = "invoke_managed_method"), Description("Invoke a managed method in the editor by reflection. Runs on the main thread, so a long call stalls other requests to the editor. An async method is awaited up to waitMs; if it is still running, the call returns {pending: true, invocationId} for get_invocation_result.")]
+    [McpServerTool(Name = "invoke_managed_method"), Description("Invoke a managed method in the editor by reflection. Runs on the main thread, so a long synchronous call stalls other requests to the editor. An async method (Task, UniTask) is awaited without blocking the editor.")]
     public async Task<CallToolResult> InvokeManagedMethod(
         [Description("Fully-qualified type name (e.g., 'UnityEditor.EditorApplication')")] string typeName,
         [Description("Method name to invoke")] string methodName,
@@ -323,11 +335,11 @@ public sealed class UnityTools(UnityConnectionPool pool) {
         [Description("Invoke as instance method instead of static")] bool invokeOnInstance = false,
         [Description("Constructor arguments when invokeOnInstance=true")] object[]? constructorArguments = null,
         [Description("Allow non-public members")] bool includeNonPublic = false,
-        [Description("Milliseconds to await an async result before returning it as pending (default 2000, max 25000). The wait blocks the main thread.")] int? waitMs = null,
+        [Description("For an async method: " + BackgroundParamDescription)] bool background = false,
         [Description(PortParamDescription)] int? port = null,
         CancellationToken ct = default
     ) {
-        var (unity, connectionError) = await ResolveConnectionAsync(port, ct);
+        var (unity, targetPort, connectionError) = await ResolveConnectionAsync(port, ct);
         if (connectionError is not null) return connectionError;
 
         var parameters = new Dictionary<string, object?> {
@@ -342,7 +354,10 @@ public sealed class UnityTools(UnityConnectionPool pool) {
         if (!string.IsNullOrWhiteSpace(assemblyName)) parameters["assemblyName"] = assemblyName;
         if (parameterTypeNames is { Length: > 0 }) parameters["parameterTypeNames"] = parameterTypeNames;
         if (genericTypeNames is { Length: > 0 }) parameters["genericTypeNames"] = genericTypeNames;
-        if (waitMs is { } wait) parameters["waitMs"] = wait;
+
+        // The editor waits for an async method on its main thread, which the method's continuations may need, so it
+        // only waits briefly and then hands back an invocation to poll. A background call skips even that wait.
+        if (background) parameters["waitMs"] = 0;
 
         var response = await unity!.SendAsync("unity.bridge.invokeManagedMethod", parameters, ct);
         if (ToErrorResult(response) is { } errorResult) return errorResult;
@@ -351,7 +366,30 @@ public sealed class UnityTools(UnityConnectionPool pool) {
             return Success("Method invocation succeeded with no result payload.");
         }
 
-        return Success(JsonSerializer.Serialize(result, s_OutputJson));
+        if (result.ValueKind == JsonValueKind.Object && result.TryGetProperty("pending", out var pending) && pending.ValueKind == JsonValueKind.True
+            && result.TryGetProperty("invocationId", out var id) && id.GetString() is { Length: > 0 } invocationId) {
+            var handle = new BackgroundHandle(targetPort, BackgroundHandle.Invocation, invocationId);
+            return background
+                ? handle.Started($"{methodName} is running in the background.")
+                : await work.WaitAsync(handle, ct);
+        }
+
+        return Success(Serialize(result));
+    }
+
+    /// <summary>
+    /// The fallback for clients without MCP tasks: read background work by the taskId its call returned.
+    /// </summary>
+    [McpServerTool(Name = "get_background_result"), Description("Outcome of a call made with background: true, by the taskId it returned. Says so if the work is still running. Not needed when the call became a background task.")]
+    public async Task<CallToolResult> GetBackgroundResult(
+        [Description("The taskId the background call returned")] string taskId,
+        CancellationToken ct = default
+    ) {
+        if (!BackgroundHandle.TryParse(taskId, out var handle)) {
+            return Error($"'{taskId}' is not a taskId from this server. A background call returns one that looks like '9100-test-...'.");
+        }
+
+        return BackgroundWork.ToToolResult(await work.GetAsync(handle, ct));
     }
 
     /// <summary>
@@ -365,13 +403,11 @@ public sealed class UnityTools(UnityConnectionPool pool) {
         [Description("Filter by NUnit category names")] string[]? categoryNames = null,
         [Description("Filter by Unity test groups")] string[]? groupNames = null,
         [Description("Optional Unity build target name")] string? targetPlatform = null,
-        [Description("Wait for completion before returning")] bool waitForCompletion = true,
-        [Description("Polling interval in milliseconds when waiting")] int pollIntervalMs = 1000,
-        [Description("Maximum wait time in seconds")] int timeoutSeconds = 300,
+        [Description(BackgroundParamDescription)] bool background = false,
         [Description(PortParamDescription)] int? port = null,
         CancellationToken ct = default
     ) {
-        var (unity, connectionError) = await ResolveConnectionAsync(port, ct);
+        var (unity, targetPort, connectionError) = await ResolveConnectionAsync(port, ct);
         if (connectionError is not null) return connectionError;
 
         var parameters = new Dictionary<string, object?> {
@@ -404,37 +440,10 @@ public sealed class UnityTools(UnityConnectionPool pool) {
             return Error("Unity started test execution but did not return a runId.");
         }
 
-        if (!waitForCompletion) {
-            return Success($"Started Unity test run.\nrunId: {runId}");
-        }
-
-        var timeout = TimeSpan.FromSeconds(Math.Max(1, timeoutSeconds));
-        var pollDelay = TimeSpan.FromMilliseconds(Math.Max(200, pollIntervalMs));
-        var deadline = DateTime.UtcNow + timeout;
-
-        while (DateTime.UtcNow < deadline && !ct.IsCancellationRequested) {
-            await Task.Delay(pollDelay, ct);
-
-            var statusResponse = await unity!.SendAsync("unity.bridge.getTestRunStatus", new { runId }, ct);
-            if (ToErrorResult(statusResponse) is { } statusError) return statusError;
-
-            if (statusResponse.Result is not { } statusResult) {
-                continue;
-            }
-
-            var status = statusResult.TryGetProperty("status", out var statusElement)
-                ? statusElement.GetString()
-                : "unknown";
-
-            if (!string.Equals(status, "running", StringComparison.OrdinalIgnoreCase)) {
-                var summary = statusResult.TryGetProperty("summary", out var s) && s.ValueKind == JsonValueKind.String
-                    ? s.GetString()!
-                    : $"Test run {runId} finished with status '{status}'.";
-                return Success(summary);
-            }
-        }
-
-        return Error($"Timed out waiting for test run completion.\nrunId: {runId}\nUse get_test_run_status to poll manually.");
+        // The run is the editor's from here on: it survives domain reloads there, and its runId is all that is needed
+        // to read it, from this call or a later one.
+        var handle = new BackgroundHandle(targetPort, BackgroundHandle.Test, runId);
+        return background ? handle.Started("Started Unity test run.") : await work.WaitAsync(handle, ct);
     }
 
     /// <summary>
@@ -476,17 +485,20 @@ public sealed class UnityTools(UnityConnectionPool pool) {
     /// connection to it. Each editor has its own pooled connection, so resolving one never disturbs the connections
     /// other consumers are using.
     /// </summary>
-    private async Task<(IUnityConnection? Connection, CallToolResult? Error)> ResolveConnectionAsync(int? port, CancellationToken ct) {
+    private async Task<(IUnityConnection? Connection, int Port, CallToolResult? Error)> ResolveConnectionAsync(int? port, CancellationToken ct) {
         var resolution = PortResolver.Resolve(port, EditorDiscovery.GetAvailableEditors());
         if (resolution.Error is { } resolveError) {
-            return (null, Error(resolveError));
+            return (null, 0, Error(resolveError));
         }
 
-        var (connection, connectionError) = await EditorAvailability.AcquireAsync(pool, resolution.Port!.Value, ct);
-        return connectionError is not null ? (null, Error(connectionError)) : (connection, null);
+        var targetPort = resolution.Port!.Value;
+        var (connection, connectionError) = await EditorAvailability.AcquireAsync(pool, targetPort, ct);
+        return connectionError is not null ? (null, targetPort, Error(connectionError)) : (connection, targetPort, null);
     }
 
-    private static CallToolResult? ToErrorResult(UnityResponse response) {
+    internal static string Serialize(JsonElement value) => JsonSerializer.Serialize(value, s_OutputJson);
+
+    internal static CallToolResult? ToErrorResult(UnityResponse response) {
         if (response.Success) return null;
 
         var errorText = response.Error is not null
@@ -496,12 +508,12 @@ public sealed class UnityTools(UnityConnectionPool pool) {
         return Error(errorText);
     }
 
-    private static CallToolResult Success(string message) => new() {
+    internal static CallToolResult Success(string message) => new() {
         Content = [new TextContentBlock { Text = message }],
         IsError = false,
     };
 
-    private static CallToolResult Error(string message) => new() {
+    internal static CallToolResult Error(string message) => new() {
         Content = [new TextContentBlock { Text = message }],
         IsError = true,
     };
