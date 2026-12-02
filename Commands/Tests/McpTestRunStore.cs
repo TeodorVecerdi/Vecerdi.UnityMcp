@@ -5,8 +5,8 @@ using System.Linq;
 using System.Reflection;
 using System.Text;
 using Unity.Scripting.LifecycleManagement;
-using UnityEditor;
 using UnityEditor.TestTools.TestRunner.Api;
+using Vecerdi.Extensions.Lifetime;
 
 namespace Vecerdi.UnityMcp.Commands;
 
@@ -24,7 +24,8 @@ namespace Vecerdi.UnityMcp.Commands;
 /// <para>
 /// A run the Test Framework drops without finishing it (a resume that fails after a reload, a cancel from the Test
 /// Runner window) would read <c>running</c> forever and block every later <c>run_tests</c>. The store checks such a
-/// run against the framework after each code load and before starting a run, and marks it <c>interrupted</c>.
+/// run against the framework on the first editor update after each code load, whenever its status is read, and
+/// before starting a run, and marks it <c>interrupted</c> once the framework says it runs nothing.
 /// </para>
 /// </remarks>
 [NoAutoStaticsCleanup]
@@ -40,6 +41,7 @@ internal static class McpTestRunStore {
     private static readonly object s_Lock = new();
     private static List<TestRunRecord> s_Runs = [];
     private static string? s_ActiveRunId;
+    private static bool s_CheckedSinceLoad;
 
     /// <summary>Restore the runs from before the reload and start observing. Once per code load, on the main thread.</summary>
     public static void Initialize() {
@@ -55,27 +57,48 @@ internal static class McpTestRunStore {
         });
 
         // Callbacks don't survive a reload (the framework keeps them in an unserialized list), but a run in progress
-        // does: registering again on every load re-attaches to it, and to runs this editor didn't start.
-        TestRunnerApi.RegisterTestCallback(new McpTestRunObserver());
+        // does: registering again on every load re-attaches to it, and to runs this editor didn't start. Unregistered
+        // when the code stops, in case a framework version keeps the list across a reload.
+        var observer = new McpTestRunObserver();
+        TestRunnerApi.RegisterTestCallback(observer);
+        CodeLifetime.OnStopping(nameof(McpTestRunObserver), _ => TestRunnerApi.UnregisterTestCallback(observer));
+    }
 
-        // The framework resumes its jobs in an InitializeOnLoadMethod; by the first update after this load, a run it
-        // still has is running again and one it dropped is gone.
-        EditorApplication.delayCall += () => {
-            lock (s_Lock) {
-                ReconcileActiveRun();
-            }
-        };
+    /// <summary>
+    /// Called every editor update. The first one after a code load checks the active run: the framework resumes its jobs
+    /// in an InitializeOnLoadMethod, so by then a run it still has is running again and one it dropped is gone. Not
+    /// delayCall, which waits for the editor to get focus, and an editor driven by an agent often has none.
+    /// </summary>
+    public static void OnEditorUpdate() {
+        if (s_CheckedSinceLoad) return;
+        s_CheckedSinceLoad = true;
+        lock (s_Lock) {
+            ReconcileActiveRun(unknownMeansStopped: false);
+        }
     }
 
     // --- Starting, cancelling and reading runs ---
 
-    /// <summary>Record a run_tests run about to start, unless another run is in progress.</summary>
-    public static bool TryBeginMcpRun(Filter filter, [NotNullWhen(true)] out string? runId, [NotNullWhen(false)] out string? blockingRunId) {
+    /// <summary>
+    /// Record a run_tests run about to start, unless another run is in progress: one the store records
+    /// (<paramref name="blockingRunId"/> names it), or a job the framework has that no record covers (it is null).
+    /// </summary>
+    public static bool TryBeginMcpRun(Filter filter, [NotNullWhen(true)] out string? runId, out string? blockingRunId) {
         lock (s_Lock) {
-            ReconcileActiveRun();
+            // Here an unknown framework state gives the stale run up: blocking run_tests for good is worse.
+            ReconcileActiveRun(unknownMeansStopped: true);
             if (Active() is { } running) {
                 runId = null;
                 blockingRunId = running.RunId;
+                return false;
+            }
+
+            // The framework can be busy with a job the store has no record for: one still cleaning up after it
+            // finished or was cancelled, or one started elsewhere that hasn't reported RunStarted yet. Execute doesn't
+            // check, and two jobs at once would report into the same record.
+            if (IsTestRunnerBusy() is true) {
+                runId = null;
+                blockingRunId = null;
                 return false;
             }
 
@@ -112,7 +135,7 @@ internal static class McpTestRunStore {
 
     public static bool TryGetRunningRun([NotNullWhen(true)] out TestRunRecord? run) {
         lock (s_Lock) {
-            ReconcileActiveRun();
+            ReconcileActiveRun(unknownMeansStopped: false);
             run = Active();
             return run is not null;
         }
@@ -128,6 +151,9 @@ internal static class McpTestRunStore {
 
     public static bool TryGetRunSummary(string runId, [NotNullWhen(true)] out string? status, [NotNullWhen(true)] out string? summary) {
         lock (s_Lock) {
+            // A run dropped without RunFinished would otherwise read running to every poller, for good.
+            if (Active()?.RunId == runId) ReconcileActiveRun(unknownMeansStopped: false);
+
             if (Find(runId) is not { } run) {
                 status = null;
                 summary = null;
@@ -230,7 +256,9 @@ internal static class McpTestRunStore {
             run.Failed = result.FailCount;
             run.Skipped = result.SkipCount;
             run.Inconclusive = result.InconclusiveCount;
-            Finish(run, run.Failed > 0 ? TestRunStatus.Failed : TestRunStatus.Passed, string.IsNullOrWhiteSpace(result.Message) ? null : result.Message);
+            // A failure outside any test case (a OneTimeSetUp or TearDown) fails the run without counting a test.
+            var failed = run.Failed > 0 || result.TestStatus == TestStatus.Failed;
+            Finish(run, failed ? TestRunStatus.Failed : TestRunStatus.Passed, string.IsNullOrWhiteSpace(result.Message) ? null : result.Message);
         }
     }
 
@@ -255,12 +283,15 @@ internal static class McpTestRunStore {
         Evict();
     }
 
-    /// <summary>Mark the active run interrupted if the Test Framework no longer runs anything.</summary>
-    private static void ReconcileActiveRun() {
+    /// <summary>
+    /// Mark the active run interrupted if the Test Framework no longer runs anything. When the framework's state can't
+    /// be read (a version without the internal probe), only <paramref name="unknownMeansStopped"/> gives the run up.
+    /// </summary>
+    private static void ReconcileActiveRun(bool unknownMeansStopped) {
         if (Active() is not { } run) return;
 
-        // Without the probe (a framework version that renamed it), give the run up rather than block run_tests for good.
-        if (IsTestRunnerBusy() is not true) {
+        var busy = IsTestRunnerBusy();
+        if (busy is false || busy is null && unknownMeansStopped) {
             Finish(run, TestRunStatus.Interrupted,
                 "The Test Runner no longer has this run: it was dropped across a domain reload, or cancelled from the Test Runner window.");
         }

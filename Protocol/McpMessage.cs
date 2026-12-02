@@ -114,5 +114,8 @@ public static class McpErrorCodes {
     public const string InvalidParams = "INVALID_PARAMS";
     public const string ExecutionFailed = "EXECUTION_FAILED";
     public const string NotSupported = "NOT_SUPPORTED";
+
+    /// <summary>The editor is busy with something that ends on its own soon; the same request can be retried.</summary>
+    public const string Busy = "BUSY";
     public const string MenuItemNotFound = "MENU_ITEM_NOT_FOUND";
 }

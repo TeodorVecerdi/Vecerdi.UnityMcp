@@ -143,8 +143,21 @@ internal static class PendingInvocationRegistry {
 
     private static void Record(InvocationOutcome outcome) {
         s_Outcomes.Add(outcome);
-        while (s_Outcomes.Count > MaxOutcomes || s_Outcomes.Count > 1 && s_Outcomes.Sum(o => o.EstimatedChars) > MaxStoredChars) {
-            s_Outcomes.RemoveAt(0);
+        while (s_Outcomes.Count > MaxOutcomes) s_Outcomes.RemoveAt(0);
+
+        // Over budget: first reduce the largest return values to a note of their size, so one huge value doesn't
+        // push out every other outcome (unread ones included), then evict the oldest.
+        while (s_Outcomes.Sum(o => o.EstimatedChars) > MaxStoredChars) {
+            var largest = s_Outcomes.Where(o => o.ReturnValueJson is { Length: > MaxCarriedValueChars })
+                .OrderByDescending(o => o.ReturnValueJson!.Length).FirstOrDefault();
+            if (largest is not null) {
+                largest.ReturnValueDroppedChars = largest.ReturnValueJson!.Length;
+                largest.ReturnValueJson = null;
+            } else if (s_Outcomes.Count > 1) {
+                s_Outcomes.RemoveAt(0);
+            } else {
+                break;
+            }
         }
     }
 }
@@ -164,10 +177,10 @@ internal sealed class InvocationOutcome {
     public DateTimeOffset StartedAtUtc { get; set; }
     public DateTimeOffset FinishedAtUtc { get; set; }
 
-    /// <summary>The return value as JSON; null for a void method, and when it was too large to carry across a reload.</summary>
+    /// <summary>The return value as JSON (<c>null</c> for a void method); absent when it was too large to keep.</summary>
     public string? ReturnValueJson { get; set; }
 
-    /// <summary>Set instead of <see cref="ReturnValueJson"/> when the value was too large to carry across a reload.</summary>
+    /// <summary>Set instead of <see cref="ReturnValueJson"/> when the value was too large to keep, in memory or across a reload.</summary>
     public int? ReturnValueDroppedChars { get; set; }
 
     public string? ErrorMessage { get; set; }

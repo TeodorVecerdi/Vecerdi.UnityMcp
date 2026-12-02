@@ -106,6 +106,7 @@ public sealed class McpEditorServer {
 
         // Record invocations that finished since the last update, while their results are fresh.
         PendingInvocationRegistry.Sweep();
+        McpTestRunStore.OnEditorUpdate();
 
         // Try to start server if not yet started (handles case where editor wasn't focused)
         if (!s_StartupAttempted) {

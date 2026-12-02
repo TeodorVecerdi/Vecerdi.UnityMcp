@@ -384,7 +384,15 @@ public sealed class UnityTools(UnityConnectionPool pool) {
         if (groupNames is { Length: > 0 }) parameters["groupNames"] = groupNames;
         if (!string.IsNullOrWhiteSpace(targetPlatform)) parameters["targetPlatform"] = targetPlatform;
 
+        // The Test Runner stays busy for a moment after a run finishes (its cleanup), so a run_tests right after another
+        // is refused as busy; wait that out rather than fail.
+        var busyDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
         var startResponse = await unity!.SendAsync("unity.bridge.runTests", parameters, ct);
+        while (startResponse is { Success: false, Error.Code: "BUSY" } && DateTime.UtcNow < busyDeadline) {
+            await Task.Delay(250, ct);
+            startResponse = await unity.SendAsync("unity.bridge.runTests", parameters, ct);
+        }
+
         if (ToErrorResult(startResponse) is { } startError) return startError;
 
         if (startResponse.Result is not { } startResult) {

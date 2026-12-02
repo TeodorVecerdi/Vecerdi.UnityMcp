@@ -39,8 +39,11 @@ public sealed class BridgeRunTestsCommand : IMcpCommandHandler {
         };
 
         if (!McpTestRunStore.TryBeginMcpRun(filter, out var runId, out var blockingRunId)) {
-            return McpResponse.Fail(request.Id, McpErrorCodes.NotSupported,
-                $"A test run is already in progress (runId: {blockingRunId}).");
+            return blockingRunId is not null
+                ? McpResponse.Fail(request.Id, McpErrorCodes.NotSupported, $"A test run is already in progress (runId: {blockingRunId}).")
+                // Usually the previous run's job, still cleaning up for a moment after it finished: the bridge retries.
+                : McpResponse.Fail(request.Id, McpErrorCodes.Busy,
+                    "The Test Runner is still busy with a job, usually the previous run finishing up, or a run started elsewhere.");
         }
 
         // The run's events reach the store through the observer registered on every code load, so this API object

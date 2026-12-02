@@ -55,11 +55,11 @@ public sealed class GetInvocationResultCommand : IMcpCommandHandler, IMcpToolPro
         var result = new Dictionary<string, object?> {
             ["status"] = "completed",
             ["method"] = outcome.Method,
-            ["returnValue"] = outcome.ReturnValueJson is { } json ? JsonDocument.Parse(json).RootElement.Clone() : null,
+            ["returnValue"] = outcome.ReturnValueJson is { } json ? JsonSerializer.Deserialize<JsonElement>(json) : null,
         };
 
         if (outcome.ReturnValueDroppedChars is { } dropped) {
-            result["note"] = $"The return value ({dropped} characters of JSON) was too large to keep across a domain reload.";
+            result["note"] = $"The return value ({dropped} characters of JSON) was too large for the editor to keep.";
         }
 
         return McpResponse.Ok(request.Id, result);

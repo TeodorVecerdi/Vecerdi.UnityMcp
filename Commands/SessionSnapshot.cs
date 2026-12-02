@@ -28,8 +28,8 @@ internal static class SessionSnapshot {
 
         try {
             return JsonSerializer.Deserialize<T>(json, s_Json);
-        } catch (JsonException ex) {
-            // A snapshot from another plugin version; start over rather than fail the server.
+        } catch (Exception ex) {
+            // A snapshot from another plugin version, say; start over rather than fail the server's startup.
             s_Logger.LogWarning(ex, "Discarding the MCP state saved under {Key}", key);
             return null;
         } finally {
