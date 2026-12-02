@@ -1,17 +1,15 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace UnityMcp;
 
 /// <summary>
-/// An MCP tool discovered from a Unity editor at runtime (todo #243): its name, description,
-/// and input schema come from the editor's <c>unity.bridge.listTools</c> command, and invoking it
-/// forwards the arguments verbatim to the corresponding Unity command. The bridge injects its
-/// standard <c>port</c> parameter into the schema and strips it back out before forwarding, so
-/// dynamic tools route between editors exactly like native ones.
+/// A tool an editor advertises (#243). The registered definition only guides the client: a call resolves its target
+/// editor, then takes the command and the schema its arguments are checked against from that editor's own list
+/// (#677), so editors on different plugin versions each get the call they understand. The bridge's <c>port</c>
+/// parameter is stripped before forwarding.
 /// </summary>
 public sealed class UnityProxyTool : McpServerTool {
     private static readonly JsonSerializerOptions s_OutputJson = new() {
@@ -19,72 +17,61 @@ public sealed class UnityProxyTool : McpServerTool {
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    private readonly UnityConnectionPool m_Pool;
-    private readonly string m_Command;
+    private readonly DynamicToolManager m_Manager;
 
-    /// <summary>Identity of the definition this tool was built from; used by the manager to
-    /// skip re-registering unchanged tools on refresh.</summary>
+    public UnityProxyTool(DynamicToolManager manager, EditorToolDefinition definition) {
+        m_Manager = manager;
+        Fingerprint = definition.Fingerprint;
+        ProtocolTool = definition.ProtocolTool;
+    }
+
+    /// <summary>Identity of the definition this tool was registered with.</summary>
     public string Fingerprint { get; }
 
     public override Tool ProtocolTool { get; }
 
     public override IReadOnlyList<object> Metadata => [];
 
-    public UnityProxyTool(UnityConnectionPool pool, string name, string description, string command, JsonElement inputSchema) {
-        m_Pool = pool;
-        m_Command = command;
-        Fingerprint = $"{name}\n{description}\n{command}\n{inputSchema.GetRawText()}";
+    public override ValueTask<CallToolResult> InvokeAsync(RequestContext<CallToolRequestParams> request, CancellationToken cancellationToken = default) =>
+        new(InvokeCoreAsync(request.Params?.Arguments, cancellationToken));
 
-        ProtocolTool = new Tool {
-            Name = name,
-            Description = description,
-            InputSchema = InjectPortParameter(inputSchema),
-        };
-    }
-
-    private static JsonElement InjectPortParameter(JsonElement schema) {
-        var root = JsonNode.Parse(schema.GetRawText()) as JsonObject ?? new JsonObject { ["type"] = "object" };
-        if (root["properties"] is not JsonObject properties) {
-            root["properties"] = properties = new JsonObject();
-        }
-
-        properties["port"] = new JsonObject {
-            ["type"] = "integer",
-            ["description"] = UnityTools.PortParamDescription,
-        };
-
-        return JsonSerializer.SerializeToElement(root);
-    }
-
-    public override async ValueTask<CallToolResult> InvokeAsync(RequestContext<CallToolRequestParams> request, CancellationToken cancellationToken = default) {
+    internal async Task<CallToolResult> InvokeCoreAsync(IDictionary<string, JsonElement>? arguments, CancellationToken cancellationToken) {
+        var name = ProtocolTool.Name;
         int? port = null;
-        var parameters = new Dictionary<string, JsonElement>();
-
-        if (request.Params?.Arguments is { } arguments) {
-            foreach (var (key, value) in arguments) {
-                if (string.Equals(key, "port", StringComparison.Ordinal)) {
-                    if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var parsedPort)) {
-                        port = parsedPort;
-                    }
-
-                    continue;
-                }
-
-                parameters[key] = value;
-            }
+        if (arguments is not null && arguments.TryGetValue("port", out var portValue)
+            && portValue.ValueKind == JsonValueKind.Number && portValue.TryGetInt32(out var parsedPort)) {
+            port = parsedPort;
         }
 
-        var resolution = PortResolver.Resolve(port, EditorDiscovery.GetAvailableEditors());
+        var editors = m_Manager.GetEditors();
+        var resolution = PortResolver.Resolve(port, editors);
         if (resolution.Error is { } resolveError) {
             return Result(resolveError, isError: true);
         }
 
-        var (unity, connectionError) = await EditorAvailability.AcquireAsync(m_Pool, resolution.Port!.Value, cancellationToken);
+        var targetPort = resolution.Port!.Value;
+        var (unity, connectionError) = await EditorAvailability.AcquireAsync(m_Manager.Pool, targetPort, cancellationToken);
         if (connectionError is not null) {
             return Result(connectionError, isError: true);
         }
 
-        var response = await unity!.SendAsync(m_Command, parameters.Count == 0 ? null : parameters, cancellationToken);
+        var definition = await m_Manager.ResolveAsync(targetPort, name, unity!, cancellationToken);
+        if (definition is null) {
+            var project = editors.FirstOrDefault(e => e.Port == targetPort)?.ProjectName ?? "Unity Editor";
+            var offered = m_Manager.ToolsOf(targetPort);
+            return Result(
+                $"'{project}' (port {targetPort}) doesn't offer '{name}': its MCP plugin is a different version from the " +
+                $"editor that advertised it. It offers: {(offered.Count > 0 ? string.Join(", ", offered) : "no editor-advertised tools")}.",
+                isError: true);
+        }
+
+        // Checked against the target editor's own schema, not the registered one (#675, #677).
+        if (ArgumentValidator.Validate(definition.ProtocolTool, arguments) is { } argumentError) {
+            return Result(argumentError, isError: true);
+        }
+
+        var parameters = arguments?.Where(argument => argument.Key != "port").ToDictionary(argument => argument.Key, argument => argument.Value);
+        var response = await unity!.SendAsync(definition.Command, parameters is { Count: > 0 } ? parameters : null, cancellationToken);
         if (!response.Success) {
             var errorText = response.Error is not null
                 ? $"Unity error [{response.Error.Code}]: {response.Error.Message}"
