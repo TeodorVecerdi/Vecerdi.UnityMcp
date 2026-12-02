@@ -133,6 +133,12 @@ public sealed class BackgroundWork {
             return job.IsCompleted ? Completed(await job) : Working("Compiling.");
         }
 
+        // With no open connection, ask the registry before connecting: a connect to an editor that has quit or is
+        // reloading takes seconds to fail, and the registry already says which it is.
+        if (!m_Pool.IsConnected(handle.Port) && m_FindEditor(handle.Port) is not { IsReloading: false }) {
+            return await EditorAwayAsync(handle.Port, ct);
+        }
+
         IUnityConnection unity;
         try {
             unity = await m_Pool.AcquireAsync(handle.Port, ct);
