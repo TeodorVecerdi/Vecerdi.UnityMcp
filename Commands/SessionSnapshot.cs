@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging;
 using Unity.Scripting.LifecycleManagement;
 using UnityEditor;
 using Vecerdi.Extensions.Lifetime;
-using Vecerdi.Extensions.Logging;
+using Vecerdi.Extensions.UnityCore.Logging;
 
 namespace Vecerdi.UnityMcp.Commands;
 
@@ -15,7 +15,7 @@ namespace Vecerdi.UnityMcp.Commands;
 /// </summary>
 [NoAutoStaticsCleanup]
 internal static class SessionSnapshot {
-    private static readonly ILogger s_Logger = UnityLoggers.For(nameof(SessionSnapshot));
+    private static readonly ILogger s_Logger = Loggers.For(nameof(SessionSnapshot));
 
     private static readonly JsonSerializerOptions s_Json = new() {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,

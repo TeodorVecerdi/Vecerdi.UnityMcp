@@ -21,8 +21,11 @@ on the bridge, is in [`Bridge~/README.md`](Bridge~/README.md).
     - **Unity 6.5 or later** with [UnityRoslynUpdater](https://github.com/DaZombieKiller/UnityRoslynUpdater) to
       enable modern C# features (C# 13+) on the Mono runtime
     - **Unity 7 or later**, which runs on CoreCLR and ships the latest C# features out of the box
+- The `Vecerdi.Extensions.Core` assembly from
+  [`Vecerdi.Extensions.UnityCore`](https://github.com/TeodorVecerdi/Vecerdi.Extensions.UnityCore) (`Core/`, no
+  engine references), where the server gets its loggers
 - [`Vecerdi.Extensions.Logging`](https://github.com/TeodorVecerdi/Vecerdi.Extensions.Logging), which has the same
-  Unity requirements
+  Unity requirements and is what sends those loggers' output to the Unity console
 - The `Vecerdi.Extensions.Lifetime` assembly from
   [`Vecerdi.Extensions.DependencyInjection`](https://github.com/TeodorVecerdi/Vecerdi.Extensions.DependencyInjection)
   (`Lifetime/`, no references of its own), which suspends the server on a code reload and stops it on quit

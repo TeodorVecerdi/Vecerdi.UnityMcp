@@ -7,7 +7,7 @@ using Unity.Scripting.LifecycleManagement;
 using UnityEditor;
 using UnityEditor.Compilation;
 using Vecerdi.Extensions.Lifetime;
-using Vecerdi.Extensions.Logging;
+using Vecerdi.Extensions.UnityCore.Logging;
 using Vecerdi.UnityMcp.Commands;
 using Vecerdi.UnityMcp.Protocol;
 
@@ -38,7 +38,7 @@ public sealed class McpEditorServer {
     private readonly McpCommandRegistry m_Commands = new();
     private readonly LogBuffer m_LogBuffer = new();
     private readonly ConcurrentQueue<(McpRequest Request, Action<McpResponse> SendResponse)> m_PendingRequests = new();
-    private readonly ILogger<McpEditorServer> m_Logger = UnityLoggers.For<McpEditorServer>();
+    private readonly ILogger<McpEditorServer> m_Logger = Loggers.For<McpEditorServer>();
 
     private McpSocketServer? m_Server;
     private bool m_IsRunning;
