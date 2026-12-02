@@ -3,7 +3,8 @@
     "rootNamespace": "",
     "references": [
         "Vecerdi.Extensions.Logging",
-        "Vecerdi.Extensions.Lifetime"
+        "Vecerdi.Extensions.Lifetime",
+        "Vecerdi.Extensions.Core"
     ],
     "includePlatforms": [
         "Editor"
