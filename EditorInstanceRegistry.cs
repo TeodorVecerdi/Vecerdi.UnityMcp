@@ -3,8 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Net;
-using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
@@ -274,14 +272,6 @@ public static class EditorInstanceRegistry {
         }
     }
 
-    private static bool IsPortAvailable(int port) {
-        try {
-            var listener = new TcpListener(IPAddress.Loopback, port);
-            listener.Start();
-            listener.Stop();
-            return true;
-        } catch {
-            return false;
-        }
-    }
+    // Both loopback addresses, as the server listens on both: another editor may hold a port on ::1 only.
+    private static bool IsPortAvailable(int port) => McpSocketServer.IsPortAvailable(port);
 }

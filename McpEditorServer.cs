@@ -10,8 +10,6 @@ using Vecerdi.Extensions.Lifetime;
 using Vecerdi.Extensions.Logging;
 using Vecerdi.UnityMcp.Commands;
 using Vecerdi.UnityMcp.Protocol;
-using WebSocketSharp;
-using WebSocketSharp.Server;
 
 namespace Vecerdi.UnityMcp;
 
@@ -26,7 +24,7 @@ public sealed class McpEditorServer {
     public static McpEditorServer Instance => s_Instance ??= new McpEditorServer();
     public static bool IsRunning => s_Instance?.m_IsRunning ?? false;
     public static int Port => s_Instance?.m_Port ?? 0;
-    public static int ConnectionCount => s_Instance?.m_ConnectionCount ?? 0;
+    public static int ConnectionCount => s_Instance?.m_Server?.ConnectionCount ?? 0;
 
     /// <summary>Lifecycle state advertised in the discovery file (<see cref="EditorInstanceState"/>).</summary>
     public static string AdvertisedState => s_Instance?.m_AdvertisedState ?? EditorInstanceState.Ready;
@@ -42,10 +40,9 @@ public sealed class McpEditorServer {
     private readonly ConcurrentQueue<(McpRequest Request, Action<McpResponse> SendResponse)> m_PendingRequests = new();
     private readonly ILogger<McpEditorServer> m_Logger = UnityLoggers.For<McpEditorServer>();
 
-    private WebSocketServer? m_Server;
+    private McpSocketServer? m_Server;
     private bool m_IsRunning;
     private int m_Port;
-    private int m_ConnectionCount;
     private string m_AdvertisedState = EditorInstanceState.Ready;
     private int m_CompilationErrorCount;
 
@@ -155,8 +152,7 @@ public sealed class McpEditorServer {
         m_Port = port;
 
         try {
-            m_Server = new WebSocketServer($"ws://localhost:{port}");
-            m_Server.AddWebSocketService<McpBehavior>("/", behavior => behavior.Initialize(this, m_Logger));
+            m_Server = new McpSocketServer(port, OnMessage, m_Logger);
             m_Server.Start();
             m_IsRunning = true;
 
@@ -209,11 +205,14 @@ public sealed class McpEditorServer {
     }
 
     private void StopServer() {
-        m_Server?.Stop();
-        m_Server = null;
+        // Returns at once: connections flush their queued responses and close on the thread pool, and the code
+        // lifetime waits for that (within its stop budget) before the code unloads.
+        if (m_Server is { } server) {
+            CodeLifetime.Track(nameof(McpEditorServer), server.StopAsync());
+        }
 
+        m_Server = null;
         m_IsRunning = false;
-        m_ConnectionCount = 0;
     }
 
     private void AdvertiseState(string state, DateTime? compilationStartedAt = null, bool clearCompilationStartedAt = false) {
@@ -222,14 +221,20 @@ public sealed class McpEditorServer {
         EditorInstanceRegistry.UpdateState(m_Port, state, compilationStartedAt, clearCompilationStartedAt, m_Logger);
     }
 
-    internal void OnClientConnected() {
-        m_ConnectionCount++;
-        m_Logger.LogDebug("Client connected. Total connections: {ConnectionCount}", m_ConnectionCount);
-    }
+    /// <summary>A text message from a client, on a pool thread: parse it and queue it for the main thread.</summary>
+    private void OnMessage(McpSocketConnection connection, string message) {
+        McpRequest? request;
+        try {
+            request = JsonSerializer.Deserialize<McpRequest>(message, s_JsonOptions);
+        } catch (JsonException ex) {
+            m_Logger.LogWarning(ex, "Failed to parse MCP request");
+            var error = McpResponse.Fail("", McpErrorCodes.InvalidParams, $"Invalid JSON: {ex.Message}");
+            connection.Send(JsonSerializer.Serialize(error, s_JsonOptions));
+            return;
+        }
 
-    internal void OnClientDisconnected() {
-        m_ConnectionCount = Math.Max(0, m_ConnectionCount - 1);
-        m_Logger.LogDebug("Client disconnected. Total connections: {ConnectionCount}", m_ConnectionCount);
+        if (request is null) return;
+        QueueRequest(request, response => connection.Send(JsonSerializer.Serialize(response, s_JsonOptions)));
     }
 
     internal void QueueRequest(McpRequest request, Action<McpResponse> sendResponse) {
@@ -244,59 +249,6 @@ public sealed class McpEditorServer {
             var (request, sendResponse) = item;
             var response = s_Instance.m_Commands.Execute(request);
             sendResponse(response);
-        }
-    }
-
-    /// <summary>
-    /// WebSocket behavior for handling MCP connections.
-    /// </summary>
-    private sealed class McpBehavior : WebSocketBehavior {
-        private McpEditorServer? m_Server;
-        private ILogger? m_Logger;
-
-        public void Initialize(McpEditorServer server, ILogger logger) {
-            m_Server = server;
-            m_Logger = logger;
-        }
-
-        protected override void OnOpen() {
-            m_Server?.OnClientConnected();
-        }
-
-        protected override void OnClose(CloseEventArgs e) {
-            m_Server?.OnClientDisconnected();
-        }
-
-        protected override void OnMessage(MessageEventArgs e) {
-            if (!e.IsText || m_Server == null) return;
-
-            try {
-                var request = JsonSerializer.Deserialize<McpRequest>(e.Data, s_JsonOptions);
-                if (request == null) return;
-
-                // Queue for main thread processing
-                m_Server.QueueRequest(request, response => {
-                    var json = JsonSerializer.Serialize(response, s_JsonOptions);
-                    try {
-                        Send(json);
-                    } catch (InvalidOperationException ex) {
-                        m_Logger?.LogDebug(ex, "Skipping response send because socket is no longer open.");
-                    }
-                });
-            } catch (JsonException ex) {
-                m_Logger?.LogWarning(ex, "Failed to parse MCP request");
-                var errorResponse = McpResponse.Fail("", McpErrorCodes.InvalidParams, $"Invalid JSON: {ex.Message}");
-                var json = JsonSerializer.Serialize(errorResponse, s_JsonOptions);
-                try {
-                    Send(json);
-                } catch (InvalidOperationException sendEx) {
-                    m_Logger?.LogDebug(sendEx, "Skipping parse error response send because socket is no longer open.");
-                }
-            }
-        }
-
-        protected override void OnError(ErrorEventArgs e) {
-            m_Logger?.LogWarning("WebSocket error: {Message}", e.Message);
         }
     }
 }
