@@ -37,10 +37,21 @@ builder.Services
     .AddMcpServer()
     .WithStdioServerTransport()
     .WithToolsFromAssembly()
-    // Reject arguments a tool does not declare (#675), for native and dynamic tools alike: the SDK would drop them
-    // silently, so a misnamed filter or port ran the call without it and reported success.
     .WithRequestFilters(filters => filters.AddCallToolFilter(next => async (request, ct) => {
-        if (request.MatchedPrimitive is McpServerTool tool
+        // A call that arrives before the startup discovery has found the editors' tools (a client that calls without
+        // listing first) waits for it rather than failing with "Unknown tool".
+        if (request.MatchedPrimitive is null && request.Params?.Name is { } name
+            && request.Services?.GetService<DynamicToolManager>() is { } dynamicTools) {
+            await dynamicTools.WaitForInitialDiscoveryAsync(TimeSpan.FromSeconds(10), ct);
+            if (dynamicTools.TryGetRegistered(name, out var discovered)) {
+                request.MatchedPrimitive = discovered;
+            }
+        }
+
+        // Reject arguments a tool does not declare (#675): the SDK would drop them silently, so a misnamed filter or
+        // port ran the call without it and reported success. An editor-advertised tool checks against its target
+        // editor's own schema instead (#677), once it knows which editor that is.
+        if (request.MatchedPrimitive is McpServerTool tool and not UnityProxyTool
             && ArgumentValidator.Validate(tool.ProtocolTool, request.Params?.Arguments) is { } error) {
             return ErrorResult(error);
         }
