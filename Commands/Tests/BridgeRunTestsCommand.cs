@@ -19,11 +19,6 @@ public sealed class BridgeRunTestsCommand : IMcpCommandHandler {
                 "Cannot start tests while Unity is compiling or updating.");
         }
 
-        if (McpTestRunStore.TryGetRunningRun(out var runningRunId)) {
-            return McpResponse.Fail(request.Id, McpErrorCodes.NotSupported,
-                $"A test run is already in progress (runId: {runningRunId}).");
-        }
-
         var parseModeResult = ParseTestMode(request.GetParam<string>("testMode"), out var testMode, out var modeError);
         if (!parseModeResult) {
             return McpResponse.Fail(request.Id, McpErrorCodes.InvalidParams, modeError ?? "Invalid testMode.");
@@ -43,41 +38,31 @@ public sealed class BridgeRunTestsCommand : IMcpCommandHandler {
             targetPlatform = targetPlatform,
         };
 
-        var runId = Guid.NewGuid().ToString("N");
+        if (!McpTestRunStore.TryBeginMcpRun(filter, out var runId, out var blockingRunId)) {
+            return McpResponse.Fail(request.Id, McpErrorCodes.NotSupported,
+                $"A test run is already in progress (runId: {blockingRunId}).");
+        }
+
+        // The run's events reach the store through the observer registered on every code load, so this API object
+        // is only needed to schedule the job.
         var api = ScriptableObject.CreateInstance<TestRunnerApi>();
-        var callback = ScriptableObject.CreateInstance<McpTestRunCallback>();
-        callback.Initialize(runId);
-
         try {
-            api.UnregisterCallbacks(callback);
-            api.RegisterCallbacks(callback);
-
-            var executionSettings = new ExecutionSettings {
-                filters = [filter],
-            };
-
-            var sessionId = api.Execute(executionSettings);
-            McpTestRunStore.StartRun(runId, sessionId, filter, api, callback);
+            var sessionId = api.Execute(new ExecutionSettings { filters = [filter] });
+            McpTestRunStore.SetSession(runId, sessionId);
 
             return McpResponse.Ok(request.Id, new {
                 runId,
                 sessionId,
                 status = "running",
-                filter = McpTestRunStore.SerializeFilter(filter),
+                filter = FilterRecord.From(filter),
             });
         } catch (Exception ex) {
-            try {
-                api.UnregisterCallbacks(callback);
-            } catch {
-                // ignored
-            }
-
-            Object.DestroyImmediate(callback);
-            Object.DestroyImmediate(api);
-
+            McpTestRunStore.Abandon(runId);
             return McpResponse.Fail(request.Id, McpErrorCodes.ExecutionFailed,
                 $"Failed to start test run: {ex.Message}",
                 new { exception = ex.GetType().FullName, stackTrace = ex.StackTrace });
+        } finally {
+            Object.DestroyImmediate(api);
         }
     }
 
