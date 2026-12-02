@@ -15,4 +15,9 @@
         <ProjectReference Include="../../src/UnityMcp/UnityMcp.csproj"/>
     </ItemGroup>
 
+    <!-- The editor plugin's WebSocket server has no Unity references, so it runs here against the real client. -->
+    <ItemGroup>
+        <Compile Include="../../../McpSocketServer.cs" Link="Editor/McpSocketServer.cs"/>
+    </ItemGroup>
+
 </Project>
