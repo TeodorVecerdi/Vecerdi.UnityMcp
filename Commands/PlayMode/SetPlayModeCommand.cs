@@ -11,7 +11,7 @@ public sealed class SetPlayModeCommand : IMcpCommandHandler, IMcpToolProvider {
 
     public McpToolDescriptor ToolDescriptor { get; } = new(
         "set_play_mode",
-        "Set Unity play mode state. Pass isPlaying=true to enter Play mode or false to return to Edit mode. Returns {changed, isPlaying} (plus a reason when nothing changed); fails while the editor is compiling or updating.",
+        "Enter (isPlaying=true) or leave play mode. Returns {changed, isPlaying}, with a reason when nothing changed; fails while the editor is compiling.",
         """{"type":"object","properties":{"isPlaying":{"type":"boolean","description":"Desired play mode state. true enters Play mode, false exits to Edit mode."}},"required":["isPlaying"]}""");
 
     public McpResponse Execute(McpRequest request) {
