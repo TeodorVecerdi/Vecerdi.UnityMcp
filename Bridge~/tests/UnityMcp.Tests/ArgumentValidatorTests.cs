@@ -83,11 +83,11 @@ public sealed class ArgumentValidatorTests {
     [Fact]
     public void Validate_RequiredParameter_IsMarked() {
         var tool = new Tool {
-            Name = "select_editor",
-            InputSchema = Parse("""{ "type": "object", "properties": { "port": { "type": "integer" } }, "required": ["port"] }"""),
+            Name = "get_invocation_result",
+            InputSchema = Parse("""{ "type": "object", "properties": { "invocationId": { "type": "string" } }, "required": ["invocationId"] }"""),
         };
 
-        Assert.Contains("select_editor takes: port (int, required)", ArgumentValidator.Validate(tool, Args("editor")));
+        Assert.Contains("get_invocation_result takes: invocationId (string, required)", ArgumentValidator.Validate(tool, Args("runId")));
     }
 
     [Fact]

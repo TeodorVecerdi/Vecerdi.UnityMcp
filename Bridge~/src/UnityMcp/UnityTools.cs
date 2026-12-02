@@ -13,7 +13,7 @@ namespace UnityMcp;
 [McpServerToolType]
 public sealed class UnityTools(UnityConnectionPool pool) {
     internal const string PortParamDescription =
-        "Unity Editor port. Omit to target the select_editor default, or the only running editor; list_editors shows ports.";
+        "Unity Editor port. Omit when one editor is running; required when several are (list_editors shows them).";
 
     // Non-indented output: System.Text.Json's default encoder escapes '+', '<', '>', '&' and all non-ASCII to
     // \uXXXX, which mangles printable characters in returned strings. The relaxed encoder emits them verbatim.
@@ -40,7 +40,7 @@ public sealed class UnityTools(UnityConnectionPool pool) {
         [Description(PortParamDescription)] int? port = null,
         CancellationToken ct = default
     ) {
-        var resolution = PortResolver.Resolve(port, pool.DefaultPort, EditorDiscovery.GetAvailableEditors());
+        var resolution = PortResolver.Resolve(port, EditorDiscovery.GetAvailableEditors());
         if (resolution.Error is { } resolveError) return Error(resolveError);
         var targetPort = resolution.Port!.Value;
 
@@ -432,7 +432,7 @@ public sealed class UnityTools(UnityConnectionPool pool) {
     /// <summary>
     /// List all available Unity Editor instances.
     /// </summary>
-    [McpServerTool(Name = "list_editors"), Description("List the running Unity Editors with their ports, marking the connected ones and the default target.")]
+    [McpServerTool(Name = "list_editors"), Description("List the running Unity Editors with their ports, marking the ones the bridge is connected to.")]
     public CallToolResult ListEditors() {
         var editors = EditorDiscovery.GetAvailableEditors();
 
@@ -444,13 +444,8 @@ public sealed class UnityTools(UnityConnectionPool pool) {
         sb.AppendLine($"Found {editors.Count} Unity Editor instance(s):");
         sb.AppendLine();
 
-        var defaultPort = pool.DefaultPort;
-
         foreach (var editor in editors) {
-            var markers = new List<string>();
-            if (pool.IsConnected(editor.Port)) markers.Add("CONNECTED");
-            if (editor.Port == defaultPort) markers.Add("DEFAULT");
-            var marker = markers.Count > 0 ? $" [{string.Join(", ", markers)}]" : "";
+            var marker = pool.IsConnected(editor.Port) ? " [CONNECTED]" : "";
 
             sb.AppendLine($"  Port {editor.Port}:{marker}");
             sb.AppendLine($"    Project: {editor.ProjectName}");
@@ -466,40 +461,15 @@ public sealed class UnityTools(UnityConnectionPool pool) {
         return Success(sb.ToString());
     }
 
-    /// <summary>
-    /// Select which Unity Editor instance to control.
-    /// </summary>
-    [McpServerTool(Name = "select_editor"), Description("Set the editor that calls without a 'port' target. Other editors' connections are unaffected.")]
-    public async Task<CallToolResult> SelectEditor(
-        [Description("The port number of the Unity Editor instance to make the default target")] int port,
-        CancellationToken ct = default
-    ) {
-        var editor = EditorDiscovery.FindEditorByPort(port);
-
-        if (editor is null) {
-            return Error($"No Unity Editor found on port {port}. Use 'list_editors' to see available instances.");
-        }
-
-        // Set the default first so the selection sticks even if warming the connection fails.
-        pool.DefaultPort = port;
-
-        try {
-            await pool.AcquireAsync(port, ct);
-            return Success($"Selected Unity Editor: {editor.ProjectName} (port {port}). It is now the default target for tool calls that omit a 'port'. Other pooled editor connections are unaffected.");
-        } catch (Exception ex) {
-            return Error($"Selected editor on port {port} as the default, but failed to connect: {ex.Message}");
-        }
-    }
-
     // Helper methods
 
     /// <summary>
-    /// Resolve which editor a call targets (explicit port -> default selection -> the only running
-    /// editor) and return an open pooled connection to it. Each editor has its own pooled connection,
-    /// so resolving one never disturbs the connections other consumers are using.
+    /// Resolve which editor a call targets (explicit port, else the only running editor) and return an open pooled
+    /// connection to it. Each editor has its own pooled connection, so resolving one never disturbs the connections
+    /// other consumers are using.
     /// </summary>
     private async Task<(IUnityConnection? Connection, CallToolResult? Error)> ResolveConnectionAsync(int? port, CancellationToken ct) {
-        var resolution = PortResolver.Resolve(port, pool.DefaultPort, EditorDiscovery.GetAvailableEditors());
+        var resolution = PortResolver.Resolve(port, EditorDiscovery.GetAvailableEditors());
         if (resolution.Error is { } resolveError) {
             return (null, Error(resolveError));
         }

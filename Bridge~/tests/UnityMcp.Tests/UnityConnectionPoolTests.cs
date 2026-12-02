@@ -37,19 +37,6 @@ public sealed class UnityConnectionPoolTests {
     }
 
     [Fact]
-    public void DefaultPort_RoundTrips_IncludingNull() {
-        var pool = CreatePool(new ConcurrentDictionary<int, FakeUnityConnection>());
-
-        Assert.Null(pool.DefaultPort);
-
-        pool.DefaultPort = 9100;
-        Assert.Equal(9100, pool.DefaultPort);
-
-        pool.DefaultPort = null;
-        Assert.Null(pool.DefaultPort);
-    }
-
-    [Fact]
     public void IsConnected_ReflectsUnderlyingConnectionState() {
         var created = new ConcurrentDictionary<int, FakeUnityConnection>();
         var pool = CreatePool(created);

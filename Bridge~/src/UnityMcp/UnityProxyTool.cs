@@ -74,7 +74,7 @@ public sealed class UnityProxyTool : McpServerTool {
             }
         }
 
-        var resolution = PortResolver.Resolve(port, m_Pool.DefaultPort, EditorDiscovery.GetAvailableEditors());
+        var resolution = PortResolver.Resolve(port, EditorDiscovery.GetAvailableEditors());
         if (resolution.Error is { } resolveError) {
             return Result(resolveError, isError: true);
         }

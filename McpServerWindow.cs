@@ -153,7 +153,7 @@ public sealed class McpServerWindow : EditorWindow {
                 return;
             }
 
-            EditorGUILayout.LabelField("With several editors running, agents must pick one with list_editors / select_editor.", EditorStyles.wordWrappedMiniLabel);
+            EditorGUILayout.LabelField("With several editors running, agents must pass the port of the one they want.", EditorStyles.wordWrappedMiniLabel);
             foreach (var instance in others) {
                 using (new EditorGUILayout.HorizontalScope()) {
                     DrawDot(instance.State == EditorInstanceState.Ready ? s_Green : s_Amber);

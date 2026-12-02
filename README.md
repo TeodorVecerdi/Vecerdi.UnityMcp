@@ -97,7 +97,7 @@ Built into the bridge, because they need its orchestration or state:
 | `refresh_assets` | Refresh the asset database and report whether that triggered a compile (prefer `sync_and_compile` for code changes) |
 | `invoke_managed_method` | Invoke a managed method via reflection with JSON arguments. Async results (Task, ValueTask, UniTask, Awaitable) are awaited up to `waitMs`, then backgrounded |
 | `run_tests` | Run tests with filters, optionally waiting for completion |
-| `list_editors` / `select_editor` | Discover running editors and set the default target |
+| `list_editors` | List the running editors and their ports |
 
 Advertised by the editor (the live set is whatever the connected editor exposes):
 
@@ -127,10 +127,11 @@ Advertised by the editor (the live set is whatever the connected editor exposes)
   tool rides that compile instead of forcing a second one. It takes the compile's own start time as
   the diagnostics marker, waits for it to settle, refreshes the asset database, and compiles again
   only if the refresh found newer edits. The result says which happened.
-- **Choosing an editor:** a call with no `port` goes to the `select_editor` default, or to the only
-  running editor when exactly one exists.
-- **Per-editor state:** the default target and the "latest" test run are tracked per editor, and the
-  latest run is undefined across a domain reload. Pass the `runId` from `run_tests` to be safe.
+- **Choosing an editor:** a call with no `port` goes to the only running editor; with several running,
+  it fails and lists their ports. There is no default to select: every agent of a session shares one
+  bridge process, so one agent's default would redirect the others' calls.
+- **Per-editor state:** the "latest" test run is tracked per editor and is undefined across a domain
+  reload. Pass the `runId` from `run_tests` to be safe.
 - **Main-thread execution:** the editor processes ~10 queued commands per frame on the main thread, so
   a slow `invoke_managed_method` stalls other queued calls to that editor. Calls are serialized, not
   parallel.
