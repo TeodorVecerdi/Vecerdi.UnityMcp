@@ -4,11 +4,14 @@
         <OutputType>Exe</OutputType>
         <RootNamespace>UnityMcp</RootNamespace>
         <AssemblyName>unity-mcp</AssemblyName>
+        <!-- The SDK's extension points for alternate results and custom methods, which MCP tasks are built on. -->
+        <NoWarn>$(NoWarn);MCPEXP001;MCPEXP002</NoWarn>
     </PropertyGroup>
 
     <ItemGroup>
         <PackageReference Include="ModelContextProtocol" Version="2.4.0" />
         <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.13" />
+        <PackageReference Include="ModelContextProtocol.Extensions.Tasks" Version="2.4.0" />
     </ItemGroup>
 
     <ItemGroup>
