@@ -41,6 +41,13 @@ public sealed class EditorInstance {
     [JsonPropertyName("compilationStartedAt")]
     public DateTimeOffset? CompilationStartedAt { get; set; }
 
+    /// <summary>
+    /// The bearer token the editor's server requires (#679), sent with every connection. Absent from editors older
+    /// than the token, which accept a connection without one.
+    /// </summary>
+    [JsonPropertyName("token")]
+    public string? Token { get; set; }
+
     public bool IsReloading => string.Equals(State, EditorInstanceState.Reloading, StringComparison.OrdinalIgnoreCase);
     public bool IsCompiling => string.Equals(State, EditorInstanceState.Compiling, StringComparison.OrdinalIgnoreCase);
 

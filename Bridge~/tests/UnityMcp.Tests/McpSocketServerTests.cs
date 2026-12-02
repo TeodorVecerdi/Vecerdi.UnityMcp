@@ -14,9 +14,11 @@ namespace UnityMcp.Tests;
 /// The handler answers each request with its command as the result, the shape the editor's dispatch produces.
 /// </summary>
 public sealed class McpSocketServerTests {
-    private static (McpSocketServer Server, int Port) StartServer(Action<McpSocketConnection, string>? onMessage = null) {
+    private const string Token = "test-token-0123456789abcdef";
+
+    private static (McpSocketServer Server, int Port) StartServer(Action<McpSocketConnection, string>? onMessage = null, string? token = null) {
         var port = FreePort();
-        var server = new McpSocketServer(port, onMessage ?? Echo, NullLogger.Instance);
+        var server = new McpSocketServer(port, onMessage ?? Echo, NullLogger.Instance, token);
         server.Start();
         return (server, port);
     }
@@ -194,7 +196,7 @@ public sealed class McpSocketServerTests {
     [InlineData("GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: short\r\nSec-WebSocket-Version: 13\r\n\r\n", "400")]
     [InlineData("GET /other HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", "404")]
     public void Handshake_RefusesMalformedRequests(string request, string status) {
-        var (response, accepted) = McpSocketServer.Handshake(request);
+        var (response, accepted) = McpSocketServer.Handshake(request, null);
         Assert.False(accepted);
         Assert.StartsWith($"HTTP/1.1 {status}", response);
     }
@@ -204,8 +206,60 @@ public sealed class McpSocketServerTests {
         // RFC 6455 section 1.3: this key yields this accept value.
         var (response, accepted) = McpSocketServer.Handshake(
             "GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\n" +
-            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n");
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", null);
         Assert.True(accepted);
         Assert.Contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n", response);
+    }
+
+    private const string ValidUpgrade =
+        "GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n";
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Authorization: Bearer wrong-token\r\n")]
+    [InlineData("Authorization: Basic dGVzdA==\r\n")]
+    public void Handshake_WithoutTheToken_IsUnauthorized(string? authorization) {
+        var (response, accepted) = McpSocketServer.Handshake(ValidUpgrade + authorization + "\r\n", Encoding.UTF8.GetBytes(Token));
+        Assert.False(accepted);
+        Assert.StartsWith("HTTP/1.1 401", response);
+        Assert.Contains("WWW-Authenticate: Bearer\r\n", response);
+    }
+
+    [Fact]
+    public void Handshake_ChecksTheTokenBeforeThePath() {
+        var request = ValidUpgrade.Replace("GET / ", "GET /other ") + "\r\n";
+        Assert.StartsWith("HTTP/1.1 401", McpSocketServer.Handshake(request, Encoding.UTF8.GetBytes(Token)).Response);
+    }
+
+    [Fact]
+    public void Handshake_WithTheToken_Switches() {
+        var (_, accepted) = McpSocketServer.Handshake(ValidUpgrade + $"Authorization: Bearer {Token}\r\n\r\n", Encoding.UTF8.GetBytes(Token));
+        Assert.True(accepted);
+    }
+
+    [Fact]
+    public async Task Client_WithTheToken_IsServed() {
+        var (server, port) = StartServer(token: Token);
+        try {
+            await using var client = new UnityClient($"ws://localhost:{port}/", TimeSpan.FromSeconds(5), () => Token);
+            await client.ConnectAsync();
+            Assert.Equal("ok", (await client.SendAsync("ok")).Result?.GetString());
+        } finally {
+            await server.StopAsync();
+        }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("stale-token")]
+    public async Task Client_WithoutTheToken_GetsAnAuthenticationError(string? token) {
+        var (server, port) = StartServer(token: Token);
+        try {
+            await using var client = new UnityClient($"ws://localhost:{port}/", TimeSpan.FromSeconds(5), () => token);
+            var ex = await Assert.ThrowsAsync<UnityAuthenticationException>(() => client.ConnectAsync());
+            Assert.Contains("refused the connection's access token", ex.Message);
+        } finally {
+            await server.StopAsync();
+        }
     }
 }

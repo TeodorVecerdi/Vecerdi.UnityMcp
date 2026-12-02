@@ -35,6 +35,9 @@ public static class EditorAvailability {
         Exception lastFailure;
         try {
             return (await pool.AcquireAsync(port, ct), null);
+        } catch (UnityAuthenticationException ex) {
+            // Waiting doesn't fix a refused token; say so at once.
+            return (null, ex.Message);
         } catch (Exception ex) when (ex is not OperationCanceledException) {
             lastFailure = ex;
         }
@@ -84,6 +87,8 @@ public static class EditorAvailability {
 
             try {
                 return (await pool.AcquireAsync(port, ct), null);
+            } catch (UnityAuthenticationException ex) {
+                return (null, ex.Message);
             } catch (Exception ex) when (ex is not OperationCanceledException) {
                 lastFailure = ex;
             }
