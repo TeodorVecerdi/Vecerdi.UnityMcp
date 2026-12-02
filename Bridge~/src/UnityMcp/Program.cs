@@ -1,6 +1,8 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
 using UnityMcp;
 
 var builder = Host.CreateApplicationBuilder(args);
@@ -33,7 +35,17 @@ builder.Services.AddSingleton<DynamicToolManager>();
 builder.Services
     .AddMcpServer()
     .WithStdioServerTransport()
-    .WithToolsFromAssembly();
+    .WithToolsFromAssembly()
+    // Reject arguments a tool does not declare (#675), for native and dynamic tools alike: the SDK would drop them
+    // silently, so a misnamed filter or port ran the call without it and reported success.
+    .WithRequestFilters(filters => filters.AddCallToolFilter(next => async (request, ct) => {
+        if (request.MatchedPrimitive is McpServerTool tool
+            && ArgumentValidator.Validate(tool.ProtocolTool, request.Params?.Arguments) is { } error) {
+            return new CallToolResult { Content = [new TextContentBlock { Text = error }], IsError = true };
+        }
+
+        return await next(request, ct);
+    }));
 
 var host = builder.Build();
 host.Services.GetRequiredService<DynamicToolManager>().Attach();
