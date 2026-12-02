@@ -10,7 +10,7 @@ public sealed class GetTestRunStatusCommand : IMcpCommandHandler, IMcpToolProvid
 
     public McpToolDescriptor ToolDescriptor { get; } = new(
         "get_test_run_status",
-        "Get status and results for a Unity test run. If runId is omitted, returns the LATEST run - but 'latest' is per-editor (pass the matching 'port') and is undefined after a domain reload, which discards in-memory run history; prefer passing the runId that run_tests returned. Output labels matched-and-ran vs the whole-tree discovered count and echoes the resolved filter.",
+        "Get the status and results of a Unity test run. Pass the runId run_tests returned; without one it reports the editor's latest run, which a domain reload forgets.",
         """{"type":"object","properties":{"runId":{"description":"Optional run identifier returned by run_tests","type":["string","null"],"default":null}}}"""
     );
 

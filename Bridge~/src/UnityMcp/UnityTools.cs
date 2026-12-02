@@ -13,10 +13,7 @@ namespace UnityMcp;
 [McpServerToolType]
 public sealed class UnityTools(UnityConnectionPool pool) {
     internal const string PortParamDescription =
-        "Optional Unity Editor port. Omitted: targets the 'select_editor' default, else the only running editor; " +
-        "required when several run and no default is set ('list_editors' shows ports). Editor state (default " +
-        "selection, latest test run) is per-editor. A call that arrives while the editor is reloading the script " +
-        "domain waits for it to come back (up to a minute) before sending.";
+        "Unity Editor port. Omit to target the select_editor default, or the only running editor; list_editors shows ports.";
 
     // Non-indented output: System.Text.Json's default encoder escapes '+', '<', '>', '&' and all non-ASCII to
     // \uXXXX, which mangles printable characters in returned strings. The relaxed encoder emits them verbatim.
@@ -31,11 +28,8 @@ public sealed class UnityTools(UnityConnectionPool pool) {
     // connect. Only tools with bridge-side logic (multi-step waits, discovery) stay native here.
 
     private const string SyncAndCompileDescription =
-        "THE default 'make my code edits take effect' call: waits out any in-flight import/compile, refreshes the " +
-        "Asset Database, forces a recompile, waits for the domain reload, and returns ONLY the compiler diagnostics " +
-        "produced by THIS compile (never stale console errors). Absorbs the refresh internally - do not call " +
-        "refresh_assets first. Blocks up to ~3 minutes and drives a domain reload; other calls to the same editor " +
-        "fail with connect errors until it returns.";
+        "Make code edits take effect: refresh assets, recompile, wait for the domain reload, and return only the " +
+        "diagnostics of this compile. Includes the refresh, so don't call refresh_assets first. Takes up to ~3 minutes.";
 
     /// <summary>
     /// Unified refresh + recompile. Waits for in-flight compilation to settle, refreshes assets, forces a
@@ -271,7 +265,7 @@ public sealed class UnityTools(UnityConnectionPool pool) {
     /// Refresh the Unity Asset Database to detect external file changes, and report whether the refresh
     /// triggered a compile/import.
     /// </summary>
-    [McpServerTool(Name = "refresh_assets"), Description("Refresh the Unity Asset Database to detect external file changes. NOTE: a refresh that picks up changed scripts itself triggers a recompilation + domain reload - this tool reports whether that happened but does NOT wait for it or return diagnostics. If your goal is to make code edits take effect and see compiler errors, call 'sync_and_compile' instead (it folds this refresh in). Do not chain refresh_assets then recompile - that is the footgun 'sync_and_compile' exists to prevent.")]
+    [McpServerTool(Name = "refresh_assets"), Description("Refresh the Asset Database. Reports whether it started a compile, but doesn't wait for it or return diagnostics: to apply code edits, use sync_and_compile.")]
     public async Task<CallToolResult> RefreshAssets(
         [Description(PortParamDescription)] int? port = null,
         CancellationToken ct = default
@@ -318,7 +312,7 @@ public sealed class UnityTools(UnityConnectionPool pool) {
     /// <summary>
     /// Invoke any managed method in the Unity process via reflection.
     /// </summary>
-    [McpServerTool(Name = "invoke_managed_method"), Description("Invoke any managed method in the Unity process via reflection. Supports static/instance methods, overload disambiguation, generic args, and JSON arguments. MAIN-THREAD EXECUTION: Unity runs queued commands on the main thread, ~10 per frame, so a long-running invoke stalls every other queued request to that editor - these calls are serialized, not parallel. ASYNC METHODS: Task- and UniTask-returning methods are awaited for up to waitMs (default 2000ms); if still running, the call returns {pending: true, invocationId} immediately (unblocking the editor main thread, which is exactly what lets main-thread-bound continuations complete) - poll get_invocation_result with that invocationId for the outcome. Returned strings preserve printable characters verbatim (no unicode escaping).")]
+    [McpServerTool(Name = "invoke_managed_method"), Description("Invoke a managed method in the editor by reflection. Runs on the main thread, so a long call stalls other requests to the editor. An async method is awaited up to waitMs; if it is still running, the call returns {pending: true, invocationId} for get_invocation_result.")]
     public async Task<CallToolResult> InvokeManagedMethod(
         [Description("Fully-qualified type name (e.g., 'UnityEditor.EditorApplication')")] string typeName,
         [Description("Method name to invoke")] string methodName,
@@ -329,7 +323,7 @@ public sealed class UnityTools(UnityConnectionPool pool) {
         [Description("Invoke as instance method instead of static")] bool invokeOnInstance = false,
         [Description("Constructor arguments when invokeOnInstance=true")] object[]? constructorArguments = null,
         [Description("Allow non-public members")] bool includeNonPublic = false,
-        [Description("How long (ms) to wait for an async result (Task, ValueTask, UniTask or Unity Awaitable) before backgrounding it (default 2000, max 25000). The wait blocks the editor main thread, so keep it short for tasks that may need that thread.")] int? waitMs = null,
+        [Description("Milliseconds to await an async result before returning it as pending (default 2000, max 25000). The wait blocks the main thread.")] int? waitMs = null,
         [Description(PortParamDescription)] int? port = null,
         CancellationToken ct = default
     ) {
@@ -363,11 +357,11 @@ public sealed class UnityTools(UnityConnectionPool pool) {
     /// <summary>
     /// Run Unity tests and optionally wait for completion.
     /// </summary>
-    [McpServerTool(Name = "run_tests"), Description("Run Unity tests via TestRunner API. Supports filtering by mode, assemblies, test names, categories, and groups. Can wait for completion and return a summarized report.")]
+    [McpServerTool(Name = "run_tests"), Description("Run Unity tests and return a summary. With no filter, runs every test of the mode.")]
     public async Task<CallToolResult> RunTests(
         [Description("Test mode: EditMode or PlayMode")] string testMode = "EditMode",
         [Description("Filter by test assembly names (without .dll)")] string[]? assemblyNames = null,
-        [Description("Filter by test names. PREFIX/CLASS MATCHING: a value is matched as a prefix, so a fully-qualified class name (e.g. 'MyGame.Tests.SlugGeneratorTests') selects every test method in that class, a namespace prefix selects everything under it, and a full method name selects that single test. Always confirm the run's echoed 'resolved filter' and matched count - a typo silently matches nothing.")] string[]? testNames = null,
+        [Description("Filter by test names, matched as prefixes: a namespace, a class, or one test's full name. A typo matches nothing, so check the echoed matched count.")] string[]? testNames = null,
         [Description("Filter by NUnit category names")] string[]? categoryNames = null,
         [Description("Filter by Unity test groups")] string[]? groupNames = null,
         [Description("Optional Unity build target name")] string? targetPlatform = null,
@@ -438,7 +432,7 @@ public sealed class UnityTools(UnityConnectionPool pool) {
     /// <summary>
     /// List all available Unity Editor instances.
     /// </summary>
-    [McpServerTool(Name = "list_editors"), Description("List all available Unity Editor instances that can be controlled via MCP. Each editor has its own pooled connection; pass a tool's 'port' parameter to target a specific one. Markers show which editors currently have a live pooled connection and which is the default target.")]
+    [McpServerTool(Name = "list_editors"), Description("List the running Unity Editors with their ports, marking the connected ones and the default target.")]
     public CallToolResult ListEditors() {
         var editors = EditorDiscovery.GetAvailableEditors();
 
@@ -475,7 +469,7 @@ public sealed class UnityTools(UnityConnectionPool pool) {
     /// <summary>
     /// Select which Unity Editor instance to control.
     /// </summary>
-    [McpServerTool(Name = "select_editor"), Description("Set the default Unity Editor that tool calls target when they omit a 'port'. Use 'list_editors' first to see available instances. This only changes the default and warms that editor's pooled connection; it does not disconnect any other editor, so other consumers of this bridge are unaffected. You can still target any editor per call via the tool's 'port' parameter.")]
+    [McpServerTool(Name = "select_editor"), Description("Set the editor that calls without a 'port' target. Other editors' connections are unaffected.")]
     public async Task<CallToolResult> SelectEditor(
         [Description("The port number of the Unity Editor instance to make the default target")] int port,
         CancellationToken ct = default
