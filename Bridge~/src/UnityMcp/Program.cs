@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using UnityMcp;
@@ -41,12 +42,23 @@ builder.Services
     .WithRequestFilters(filters => filters.AddCallToolFilter(next => async (request, ct) => {
         if (request.MatchedPrimitive is McpServerTool tool
             && ArgumentValidator.Validate(tool.ProtocolTool, request.Params?.Arguments) is { } error) {
-            return new CallToolResult { Content = [new TextContentBlock { Text = error }], IsError = true };
+            return ErrorResult(error);
         }
 
-        return await next(request, ct);
+        try {
+            return await next(request, ct);
+        } catch (Exception ex) when (ex is not McpProtocolException && !(ex is OperationCanceledException && ct.IsCancellationRequested)) {
+            // The SDK turns an escaped exception into "An error occurred invoking '<tool>'." and drops the message,
+            // which is the only part that says what went wrong (a timeout, the editor closing the connection
+            // mid-reload). Return it instead, and log it as the SDK would have.
+            request.Services?.GetService<ILoggerFactory>()?.CreateLogger("UnityMcp.Tools")
+                .LogError(ex, "Tool '{Tool}' threw", request.Params?.Name);
+            return ErrorResult($"'{request.Params?.Name}' failed with {ex.GetType().Name}: {ex.Message}");
+        }
     }));
 
 var host = builder.Build();
 host.Services.GetRequiredService<DynamicToolManager>().Attach();
 await host.RunAsync();
+
+static CallToolResult ErrorResult(string text) => new() { Content = [new TextContentBlock { Text = text }], IsError = true };
