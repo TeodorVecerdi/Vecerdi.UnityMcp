@@ -23,21 +23,19 @@ public sealed class DynamicToolManager(UnityConnectionPool pool, IServiceProvide
     public void Attach() {
         pool.ConnectionOpened += (port, connection) => _ = RefreshSafeAsync(connection);
 
-        // Warm the obvious editor (selected default, or the only one running) so its tools are
-        // discovered near session start instead of after the first tool call. Best-effort: no
-        // editor running just means discovery waits for the first real connection.
+        // Warm every running editor so their tools are discovered near session start instead of after the first
+        // tool call. Best-effort: no editor running just means discovery waits for the first real connection.
         _ = WarmInitialConnectionAsync();
     }
 
     private async Task WarmInitialConnectionAsync() {
-        try {
-            var resolution = PortResolver.Resolve(null, pool.DefaultPort, EditorDiscovery.GetAvailableEditors());
-            if (resolution.Port is { } port) {
-                await pool.AcquireAsync(port, CancellationToken.None);
+        await Task.WhenAll(EditorDiscovery.GetAvailableEditors().Select(async editor => {
+            try {
+                await pool.AcquireAsync(editor.Port, CancellationToken.None);
+            } catch (Exception ex) {
+                logger.LogDebug(ex, "Initial warm-up of the editor on port {Port} failed", editor.Port);
             }
-        } catch (Exception ex) {
-            logger.LogDebug(ex, "Initial editor warm-up failed");
-        }
+        }));
     }
 
     private async Task RefreshSafeAsync(IUnityConnection unity) {

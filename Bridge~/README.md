@@ -28,7 +28,7 @@ Tools come from two places:
 
 - **Native tools** live in this bridge (`UnityTools.cs`): everything with bridge-side logic —
   `sync_and_compile`'s wait/diagnostics orchestration, `run_tests` polling,
-  `invoke_managed_method`, and the editor-discovery pair (`list_editors`/`select_editor`).
+  `invoke_managed_method`, and `list_editors`.
 - **Dynamic tools** are advertised by the editor itself: Unity-side commands implementing
   `IMcpToolProvider` are enumerated via `unity.bridge.listTools` and registered by
   `DynamicToolManager` whenever an editor connection (re)opens — including the reconnect after
