@@ -161,7 +161,10 @@ internal sealed class McpSocketServer {
                 m_Connections[connection] = 0;
             }
 
+            // The task owns the connection from here: RunConnectionAsync disposes it when its loops have ended.
+#pragma warning disable CA2025
             _ = Task.Run(() => RunConnectionAsync(connection));
+#pragma warning restore CA2025
         }
     }
 
@@ -229,7 +232,10 @@ internal sealed class McpSocketServer {
             return (Status("426 Upgrade Required", "Sec-WebSocket-Version: 13\r\n"), false);
         }
 
+        // RFC 6455 defines Sec-WebSocket-Accept as a SHA-1 digest; it is not a security use.
+#pragma warning disable CA5350
         using var sha1 = SHA1.Create();
+#pragma warning restore CA5350
         var accept = Convert.ToBase64String(sha1.ComputeHash(Encoding.ASCII.GetBytes(key + WebSocketGuid)));
         return ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
                 $"Sec-WebSocket-Accept: {accept}\r\n\r\n", true);
@@ -262,7 +268,7 @@ internal sealed class McpSocketServer {
         var buffer = new byte[MaxHandshakeBytes];
         var length = 0;
         while (length < buffer.Length) {
-            var read = await stream.ReadAsync(buffer, length, buffer.Length - length).ConfigureAwait(false);
+            var read = await stream.ReadAsync(buffer.AsMemory(length), CancellationToken.None).ConfigureAwait(false);
             if (read == 0) return null;
             length += read;
 
@@ -290,7 +296,11 @@ internal sealed class McpSocketConnection : IDisposable {
     private readonly McpSocketServer m_Server;
     private readonly TcpClient m_Client;
     private readonly ConcurrentQueue<string> m_Outgoing = new();
+    // Never disposed: Send and CloseAsync can still release it from other threads after the send loop has ended, and
+    // it holds no handle to free while nothing reads AvailableWaitHandle.
+#pragma warning disable CA2213
     private readonly SemaphoreSlim m_OutgoingSignal = new(0);
+#pragma warning restore CA2213
     private readonly TaskCompletionSource<bool> m_Finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private WebSocket? m_Socket;
     private volatile bool m_Closing;
@@ -332,7 +342,7 @@ internal sealed class McpSocketConnection : IDisposable {
         var (response, accepted) = McpSocketServer.Handshake(request, m_Server.Token);
         var responseBytes = Encoding.ASCII.GetBytes(response);
         try {
-            await stream.WriteAsync(responseBytes, 0, responseBytes.Length).ConfigureAwait(false);
+            await stream.WriteAsync(responseBytes.AsMemory(), CancellationToken.None).ConfigureAwait(false);
         } catch (Exception ex) when (ex is IOException or ObjectDisposedException or SocketException) {
             return; // The handshake timeout closed the socket as the request completed.
         }
@@ -386,7 +396,7 @@ internal sealed class McpSocketConnection : IDisposable {
                 return;
             }
 
-            message.Write(buffer, 0, result.Count);
+            message.Write(buffer.AsSpan(0, result.Count));
             if (!result.EndOfMessage) continue;
 
             if (result.MessageType == WebSocketMessageType.Text) {
