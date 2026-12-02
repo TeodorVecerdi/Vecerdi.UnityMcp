@@ -8,6 +8,7 @@ using System.Text.Json.Serialization;
 using System.Threading;
 using Microsoft.Extensions.Logging;
 using Unity.Scripting.LifecycleManagement;
+using UnityEditor;
 using UnityEngine;
 using ILogger = Microsoft.Extensions.Logging.ILogger;
 
@@ -42,6 +43,18 @@ public sealed class EditorInstance {
     /// <summary>When the most recent script compilation started (UTC). Survives the reload that follows a successful compile.</summary>
     [JsonPropertyName("compilationStartedAt")]
     public DateTime? CompilationStartedAt { get; set; }
+
+    /// <summary>
+    /// The bearer token clients present to this editor's server (#679). Absent when the discovery folder could not
+    /// be restricted to the current user, and in entries written by plugins older than the token.
+    /// </summary>
+    [JsonPropertyName("token")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Token { get; set; }
+
+    /// <summary>Fields this version doesn't know, kept so rewriting the file never strips another editor's.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? AdditionalFields { get; set; }
 }
 
 /// <summary>
@@ -71,11 +84,37 @@ public static class EditorInstanceRegistry {
     /// </summary>
     public static string DiscoveryFilePath { get; } = Path.Combine(Path.GetTempPath(), "unity-mcp", "instances.json");
 
+    private static string DiscoveryDirectory => Path.GetDirectoryName(DiscoveryFilePath)!;
+
+    /// <summary>
+    /// Restrict the discovery folder (and the file in it) to the current user. Once per editor session, as the
+    /// restriction stays on the folder and every file written there inherits it.
+    /// </summary>
+    private static bool TryRestrictFolder(ILogger? logger) {
+        try {
+            Directory.CreateDirectory(DiscoveryDirectory);
+            UserOnlyAccess.RestrictDirectory(DiscoveryDirectory);
+            SessionState.SetBool(RestrictedSessionKey, true);
+            return true;
+        } catch (Exception ex) {
+            logger?.LogError(ex,
+                "Could not restrict the MCP discovery folder '{Folder}' to the current user, so this editor does not publish its " +
+                "access token and MCP clients cannot connect to it", DiscoveryDirectory);
+            SessionState.SetBool(RestrictedSessionKey, false);
+            return false;
+        }
+    }
+
+    private const string RestrictedSessionKey = "Vecerdi.UnityMcp.DiscoveryFolderRestricted";
+
     /// <summary>
     /// Finds an available port and registers this editor instance.
     /// </summary>
+    /// <param name="token">This editor's access token, published in its entry once the folder is private.</param>
     /// <returns>The allocated port, or -1 if no port is available.</returns>
-    public static int RegisterInstance(ILogger? logger = null) {
+    public static int RegisterInstance(string token, ILogger? logger = null) {
+        // The entry carries the token, so it is published only in a folder no other account can read.
+        var restricted = (SessionState.GetBool(RestrictedSessionKey, false) && Directory.Exists(DiscoveryDirectory)) || TryRestrictFolder(logger);
         var instances = LoadInstances(logger);
 
         // The entry this editor wrote before its last domain reload (same project path). Re-registering replaces it,
@@ -116,6 +155,7 @@ public static class EditorInstanceRegistry {
             State = EditorInstanceState.Ready,
             StateChangedAt = DateTime.UtcNow,
             CompilationStartedAt = previous?.CompilationStartedAt,
+            Token = restricted ? token : null,
         };
 
         instances.Add(instance);
@@ -193,9 +233,9 @@ public static class EditorInstanceRegistry {
     private static void SaveInstances(List<EditorInstance> instances, ILogger? logger) {
         var tempPath = DiscoveryFilePath + "." + Environment.ProcessId + ".tmp";
         try {
-            var directory = Path.GetDirectoryName(DiscoveryFilePath);
-            if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory)) {
-                Directory.CreateDirectory(directory);
+            // Gone since the editor restricted it (a temp-folder cleanup): recreate it private, or publish no tokens.
+            if (!Directory.Exists(DiscoveryDirectory) && !TryRestrictFolder(logger)) {
+                foreach (var instance in instances) instance.Token = null;
             }
 
             // Write-then-rename so a concurrent reader (the stdio bridge polls this file around reloads) never

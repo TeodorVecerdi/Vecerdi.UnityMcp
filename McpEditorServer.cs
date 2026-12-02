@@ -140,9 +140,11 @@ public sealed class McpEditorServer {
             return;
         }
 
+        var token = McpAccessToken.GetOrCreate();
+
         // If no port specified, use dynamic allocation
         if (port == -1) {
-            port = EditorInstanceRegistry.RegisterInstance(m_Logger);
+            port = EditorInstanceRegistry.RegisterInstance(token, m_Logger);
             if (port == -1) {
                 m_Logger.LogError("Failed to allocate port for MCP server");
                 return;
@@ -152,7 +154,7 @@ public sealed class McpEditorServer {
         m_Port = port;
 
         try {
-            m_Server = new McpSocketServer(port, OnMessage, m_Logger);
+            m_Server = new McpSocketServer(port, OnMessage, m_Logger, token);
             m_Server.Start();
             m_IsRunning = true;
 

@@ -42,16 +42,22 @@ internal sealed class McpSocketServer {
 
     private readonly Action<McpSocketConnection, string> m_OnMessage;
     private readonly ILogger m_Logger;
+    private readonly byte[]? m_Token;
     private readonly List<TcpListener> m_Listeners = new();
     private readonly List<Task> m_AcceptLoops = new();
     private readonly ConcurrentDictionary<McpSocketConnection, byte> m_Connections = new();
     private readonly CancellationTokenSource m_Stopping = new();
     private Task? m_Stopped;
 
-    public McpSocketServer(int port, Action<McpSocketConnection, string> onMessage, ILogger logger) {
+    /// <param name="token">
+    /// The bearer token every client has to present (#679), published in the editor's discovery entry; null accepts
+    /// any loopback client.
+    /// </param>
+    public McpSocketServer(int port, Action<McpSocketConnection, string> onMessage, ILogger logger, string? token) {
         Port = port;
         m_OnMessage = onMessage;
         m_Logger = logger;
+        m_Token = token is null ? null : Encoding.UTF8.GetBytes(token);
     }
 
     public int Port { get; }
@@ -138,6 +144,13 @@ internal sealed class McpSocketServer {
                 return;
             }
 
+            // Bound to loopback only, so this never fires; it covers a listener widened by mistake.
+            if (client.Client.RemoteEndPoint is not IPEndPoint { Address: var remote } || !IPAddress.IsLoopback(remote)) {
+                m_Logger.LogWarning("Refused an MCP connection from {Remote}, which is not a loopback address", client.Client.RemoteEndPoint);
+                client.Dispose();
+                continue;
+            }
+
             var connection = new McpSocketConnection(this, client);
             lock (m_Connections) {
                 if (m_Stopped is not null) {
@@ -172,13 +185,15 @@ internal sealed class McpSocketServer {
     }
 
     internal ILogger Logger => m_Logger;
+    internal byte[]? Token => m_Token;
     internal CancellationToken Stopping => m_Stopping.Token;
 
     /// <summary>
     /// Read the client's upgrade request and answer it. Returns the response to send, and whether it switches
     /// protocols. Pure, for tests.
     /// </summary>
-    internal static (string Response, bool Accepted) Handshake(string request) {
+    /// <param name="token">The UTF-8 bearer token the request has to carry, or null when none is required.</param>
+    internal static (string Response, bool Accepted) Handshake(string request, byte[]? token) {
         var lines = request.Split(new[] { "\r\n" }, StringSplitOptions.None);
         var requestLine = lines[0].Split(' ');
         if (requestLine.Length != 3 || requestLine[0] != "GET" || !requestLine[2].StartsWith("HTTP/1.1", StringComparison.Ordinal)) {
@@ -196,6 +211,12 @@ internal sealed class McpSocketServer {
         // Browsers always send Origin; the bridge never does. Refusing it keeps web pages from reaching a server that
         // runs arbitrary code (invoke_managed_method) through the user's browser.
         if (headers.ContainsKey("Origin")) return (Status("403 Forbidden"), false);
+
+        // Checked before anything else about the request, so a client without the token learns nothing more.
+        if (token is not null && !HasBearerToken(headers, token)) {
+            return (Status("401 Unauthorized", "WWW-Authenticate: Bearer\r\n"), false);
+        }
+
         if (requestLine[1] != "/") return (Status("404 Not Found"), false);
 
         if (!headers.TryGetValue("Upgrade", out var upgrade) || !HasToken(upgrade, "websocket")
@@ -218,6 +239,14 @@ internal sealed class McpSocketServer {
 
         static bool HasToken(string value, string token) =>
             value.Split(',').Any(part => string.Equals(part.Trim(), token, StringComparison.OrdinalIgnoreCase));
+
+        static bool HasBearerToken(Dictionary<string, string> headers, byte[] expected) {
+            if (!headers.TryGetValue("Authorization", out var authorization)) return false;
+            const string scheme = "Bearer ";
+            if (!authorization.StartsWith(scheme, StringComparison.OrdinalIgnoreCase)) return false;
+            var presented = Encoding.UTF8.GetBytes(authorization.Substring(scheme.Length).Trim());
+            return CryptographicOperations.FixedTimeEquals(presented, expected);
+        }
 
         static bool IsValidKey(string value) {
             try {
@@ -300,7 +329,7 @@ internal sealed class McpSocketConnection : IDisposable {
 
         if (request is null) return;
 
-        var (response, accepted) = McpSocketServer.Handshake(request);
+        var (response, accepted) = McpSocketServer.Handshake(request, m_Server.Token);
         var responseBytes = Encoding.ASCII.GetBytes(response);
         try {
             await stream.WriteAsync(responseBytes, 0, responseBytes.Length).ConfigureAwait(false);

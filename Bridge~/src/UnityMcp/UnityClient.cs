@@ -36,6 +36,9 @@ public sealed class UnityError {
 /// <summary>Thrown when the editor drops the socket while a request is waiting for its answer.</summary>
 public sealed class UnityConnectionLostException(string message) : Exception(message);
 
+/// <summary>The editor refused the connection's access token (#679): missing from its discovery entry, or stale.</summary>
+public sealed class UnityAuthenticationException(string message, Exception inner) : Exception(message, inner);
+
 public sealed class UnityClient : IUnityConnection {
     private readonly string m_Uri;
     private readonly TimeSpan m_Timeout;
@@ -56,9 +59,16 @@ public sealed class UnityClient : IUnityConnection {
     public bool IsConnected => m_WebSocket?.State == WebSocketState.Open;
     public string CurrentUri => m_Uri;
 
-    public UnityClient(string? uri = null, TimeSpan? timeout = null) {
+    private readonly Func<string?> m_TokenProvider;
+
+    /// <param name="tokenProvider">
+    /// Reads the editor's access token each time the client connects; by default from the discovery entry of the
+    /// URI's port, so a restarted editor's new token is picked up on the next connect.
+    /// </param>
+    public UnityClient(string? uri = null, TimeSpan? timeout = null, Func<string?>? tokenProvider = null) {
         m_Uri = uri ?? EditorDiscovery.GetDefaultEditorUri();
         m_Timeout = timeout ?? TimeSpan.FromSeconds(30);
+        m_TokenProvider = tokenProvider ?? (() => EditorDiscovery.TryGetPort(m_Uri) is { } port ? EditorDiscovery.FindEditorByPort(port)?.Token : null);
     }
 
     public event Action? Connected;
@@ -90,8 +100,20 @@ public sealed class UnityClient : IUnityConnection {
         CancellationTokenSource? receiveCts = null;
 
         try {
-            webSocket = new ClientWebSocket();
-            await webSocket.ConnectAsync(new Uri(m_Uri), ct);
+            // Response details on, so a refused handshake's status (401) can be told from an editor that is down.
+            webSocket = new ClientWebSocket { Options = { CollectHttpResponseDetails = true } };
+            if (m_TokenProvider() is { Length: > 0 } token) {
+                webSocket.Options.SetRequestHeader("Authorization", $"Bearer {token}");
+            }
+
+            try {
+                await webSocket.ConnectAsync(new Uri(m_Uri), ct);
+            } catch (WebSocketException ex) when (webSocket.HttpStatusCode == System.Net.HttpStatusCode.Unauthorized) {
+                throw new UnityAuthenticationException(
+                    $"The Unity Editor at {m_Uri} refused the connection's access token. Its discovery entry has no token " +
+                    "(check the editor's console for a message about restricting the discovery folder) or a stale one " +
+                    "(the editor restarted; retrying reads the new one).", ex);
+            }
 
             receiveCts = new CancellationTokenSource();
             var receiveTask = ReceiveLoopAsync(webSocket, receiveCts.Token);
