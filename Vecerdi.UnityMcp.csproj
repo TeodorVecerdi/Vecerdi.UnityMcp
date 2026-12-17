@@ -22,8 +22,6 @@
     </ItemGroup>
 
     <ItemGroup>
-        <Reference Include="Microsoft.Extensions.Logging.Abstractions.dll" />
-        <Reference Include="System.Security.Principal.Windows.dll" />
-        <Reference Include="System.Text.Json.dll" />
+        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
     </ItemGroup>
 </Project>
