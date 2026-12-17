@@ -1,0 +1,20 @@
+<Project>
+  <!--
+    Package versions belong to the application: it loads one copy of each assembly, whichever library asked for it.
+    When this repository is nested in one that manages its package versions centrally, that file is the only source
+    of versions, and a package it does not list fails the restore (NU1010) instead of quietly getting a second
+    opinion from here. The versions below apply to a standalone checkout only, and MediaVault's tests check that
+    they match its own. Projects under a ~ folder (standalone .NET builds) keep their own versions.
+  -->
+  <PropertyGroup>
+    <_ParentDirectoryPackagesProps>$([MSBuild]::GetPathOfFileAbove('Directory.Packages.props', '$(MSBuildThisFileDirectory)../'))</_ParentDirectoryPackagesProps>
+  </PropertyGroup>
+  <Import Project="$(_ParentDirectoryPackagesProps)" Condition="'$(_ParentDirectoryPackagesProps)' != ''" />
+
+  <PropertyGroup Condition="'$(_ParentDirectoryPackagesProps)' == '' And !$(MSBuildProjectDirectory.Contains('~'))">
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(_ParentDirectoryPackagesProps)' == '' And !$(MSBuildProjectDirectory.Contains('~'))">
+    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.15" />
+  </ItemGroup>
+</Project>
