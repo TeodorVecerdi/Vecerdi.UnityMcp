@@ -1,6 +1,7 @@
 <Project Sdk="Unity.Test.Sdk">
     <PropertyGroup>
         <AssemblyName>Vecerdi.UnityMcp</AssemblyName>
+        <Nullable>enable</Nullable>
         <UnityPlatformInclude>Editor</UnityPlatformInclude>
     </PropertyGroup>
 
