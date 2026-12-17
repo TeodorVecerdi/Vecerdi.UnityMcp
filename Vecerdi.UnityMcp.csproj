@@ -1,4 +1,4 @@
-<Project Sdk="Unity.Test.Sdk">
+<Project Sdk="Unity.Sdk">
     <PropertyGroup>
         <AssemblyName>Vecerdi.UnityMcp</AssemblyName>
         <Nullable>enable</Nullable>
