@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using UnityEngine;
 
 namespace Vecerdi.UnityMcp.Commands;
@@ -9,7 +10,7 @@ namespace Vecerdi.UnityMcp.Commands;
 /// Captures and stores Unity console logs.
 /// </summary>
 public sealed class LogBuffer : IDisposable {
-    private readonly object m_Lock = new();
+    private readonly Lock m_Lock = new();
     private readonly LinkedList<LogEntry> m_Logs = new();
     private int m_MaxSize;
     private int m_DroppedSinceStart;
