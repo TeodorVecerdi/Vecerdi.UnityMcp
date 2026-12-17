@@ -1,0 +1,28 @@
+<Project Sdk="Unity.Test.Sdk">
+    <PropertyGroup>
+        <AssemblyName>Vecerdi.UnityMcp</AssemblyName>
+        <Nullable>enable</Nullable>
+        <UnityPlatformInclude>Editor</UnityPlatformInclude>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <Compile Remove="Bridge~/**" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <UpmProjectReference Include="Vecerdi.Extensions.Lifetime.csproj" />
+        <UpmProjectReference Include="Vecerdi.Extensions.Logging.csproj" />
+        <UpmProjectReference Include="Vecerdi.Extensions.Core.csproj" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <UpmProjectReference Include="UnityEditor.TestRunner.gen.csproj" />
+        <UpmProjectReference Include="UnityEditor.UI.gen.csproj" />
+        <UpmProjectReference Include="UnityEngine.TestRunner.gen.csproj" />
+        <UpmProjectReference Include="UnityEngine.UI.gen.csproj" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+    </ItemGroup>
+</Project>
