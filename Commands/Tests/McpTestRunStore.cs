@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Reflection;
 using System.Text;
+using System.Threading;
 using Unity.Scripting.LifecycleManagement;
 using UnityEditor.TestTools.TestRunner.Api;
 using Vecerdi.Extensions.Lifetime;
@@ -38,7 +39,7 @@ internal static class McpTestRunStore {
     private const long MaxStoredChars = 1_000_000;
     private const string SnapshotKey = "Vecerdi.UnityMcp.TestRuns";
 
-    private static readonly object s_Lock = new();
+    private static readonly Lock s_Lock = new();
     private static List<TestRunRecord> s_Runs = [];
     private static string? s_ActiveRunId;
     private static bool s_CheckedSinceLoad;

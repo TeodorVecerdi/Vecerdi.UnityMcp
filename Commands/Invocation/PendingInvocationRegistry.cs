@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Unity.Scripting.LifecycleManagement;
 
@@ -37,8 +38,8 @@ internal static class PendingInvocationRegistry {
 
     private sealed record Live(Task Task, string Method, DateTimeOffset StartedUtc);
 
-    private static readonly object s_Lock = new();
-    private static readonly Dictionary<string, Live> s_Live = new();
+    private static readonly Lock s_Lock = new();
+    private static readonly Dictionary<string, Live> s_Live = [];
     private static List<InvocationOutcome> s_Outcomes = [];
 
     /// <summary>Restore the outcomes from before the reload. Once per code load, on the main thread.</summary>

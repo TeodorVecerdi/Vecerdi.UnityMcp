@@ -20,7 +20,7 @@ namespace Vecerdi.UnityMcp;
 /// replaces, dispatched a message that arrived during its open handshake through delegate <c>BeginInvoke</c>, which
 /// CoreCLR does not support, so a fresh editor dropped the bridge's first connection. A <see cref="TcpListener"/> on
 /// loopback, a hand-written HTTP upgrade and <see cref="WebSocket.CreateFromStream(Stream, bool, string, TimeSpan)"/>
-/// (the overload netstandard 2.1 has, implemented on Unity's Mono and on CoreCLR) do the same job on both runtimes.
+/// do the same job.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -43,8 +43,8 @@ internal sealed class McpSocketServer {
     private readonly Action<McpSocketConnection, string> m_OnMessage;
     private readonly ILogger m_Logger;
     private readonly byte[]? m_Token;
-    private readonly List<TcpListener> m_Listeners = new();
-    private readonly List<Task> m_AcceptLoops = new();
+    private readonly List<TcpListener> m_Listeners = [];
+    private readonly List<Task> m_AcceptLoops = [];
     private readonly ConcurrentDictionary<McpSocketConnection, byte> m_Connections = new();
     private readonly CancellationTokenSource m_Stopping = new();
     private Task? m_Stopped;
@@ -100,7 +100,7 @@ internal sealed class McpSocketServer {
 
     private static List<TcpListener> Bind(int port) {
         var listeners = new List<TcpListener>();
-        var addresses = Socket.OSSupportsIPv6 ? new[] { IPAddress.IPv6Loopback, IPAddress.Loopback } : new[] { IPAddress.Loopback };
+        IPAddress[] addresses = Socket.OSSupportsIPv6 ? [IPAddress.IPv6Loopback, IPAddress.Loopback] : [IPAddress.Loopback];
         foreach (var address in addresses) {
             var listener = new TcpListener(address, port);
             try {
@@ -197,7 +197,7 @@ internal sealed class McpSocketServer {
     /// </summary>
     /// <param name="token">The UTF-8 bearer token the request has to carry, or null when none is required.</param>
     internal static (string Response, bool Accepted) Handshake(string request, byte[]? token) {
-        var lines = request.Split(new[] { "\r\n" }, StringSplitOptions.None);
+        var lines = request.Split(["\r\n"], StringSplitOptions.None);
         var requestLine = lines[0].Split(' ');
         if (requestLine.Length != 3 || requestLine[0] != "GET" || !requestLine[2].StartsWith("HTTP/1.1", StringComparison.Ordinal)) {
             return (Status("400 Bad Request"), false);
@@ -208,7 +208,7 @@ internal sealed class McpSocketServer {
             if (line.Length == 0) break;
             var colon = line.IndexOf(':');
             if (colon <= 0) return (Status("400 Bad Request"), false);
-            headers[line.Substring(0, colon).Trim()] = line.Substring(colon + 1).Trim();
+            headers[line[..colon].Trim()] = line[(colon + 1)..].Trim();
         }
 
         // Browsers always send Origin; the bridge never does. Refusing it keeps web pages from reaching a server that
@@ -250,7 +250,7 @@ internal sealed class McpSocketServer {
             if (!headers.TryGetValue("Authorization", out var authorization)) return false;
             const string scheme = "Bearer ";
             if (!authorization.StartsWith(scheme, StringComparison.OrdinalIgnoreCase)) return false;
-            var presented = Encoding.UTF8.GetBytes(authorization.Substring(scheme.Length).Trim());
+            var presented = Encoding.UTF8.GetBytes(authorization[scheme.Length..].Trim());
             return CryptographicOperations.FixedTimeEquals(presented, expected);
         }
 
@@ -326,7 +326,7 @@ internal sealed class McpSocketConnection : IDisposable {
     internal async Task RunAsync() {
         var stream = m_Client.GetStream();
 
-        // Mono's socket reads ignore a cancellation token once started, so the timeout closes the socket instead.
+        // The timeout closes the socket, which ends whatever read or write is in progress.
         string? request;
         using (new Timer(static state => ((TcpClient)state!).Dispose(), m_Client, m_Server.HandshakeTimeout, Timeout.InfiniteTimeSpan)) {
             try {
@@ -348,11 +348,11 @@ internal sealed class McpSocketConnection : IDisposable {
         }
 
         if (!accepted) {
-            m_Server.Logger.LogWarning("Refused an MCP connection: {Status}", response.Substring(0, response.IndexOf('\r')));
+            m_Server.Logger.LogWarning("Refused an MCP connection: {Status}", response[..response.IndexOf('\r')]);
             return;
         }
 
-        // No keepalive: on loopback it detects nothing, and Mono's implementation pings from a timer it never stops.
+        // No keepalive: on loopback it detects nothing.
         m_Socket = WebSocket.CreateFromStream(stream, isServer: true, subProtocol: null, keepAliveInterval: TimeSpan.Zero);
         var sending = Task.Run(SendLoopAsync);
 
