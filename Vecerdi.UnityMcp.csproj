@@ -1,0 +1,29 @@
+<Project Sdk="Unity.Test.Sdk">
+    <PropertyGroup>
+        <AssemblyName>Vecerdi.UnityMcp</AssemblyName>
+        <UnityPlatformInclude>Editor</UnityPlatformInclude>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <Compile Remove="Bridge~/**" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../Vecerdi.Extensions.DependencyInjection/Lifetime/Vecerdi.Extensions.Lifetime.csproj" />
+        <ProjectReference Include="../Vecerdi.Extensions.Logging/Vecerdi.Extensions.Logging.csproj" />
+        <ProjectReference Include="../Vecerdi.Extensions.UnityCore/Core/Vecerdi.Extensions.Core.csproj" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <UpmProjectReference Include="UnityEditor.TestRunner.gen.csproj" />
+        <UpmProjectReference Include="UnityEditor.UI.gen.csproj" />
+        <UpmProjectReference Include="UnityEngine.TestRunner.gen.csproj" />
+        <UpmProjectReference Include="UnityEngine.UI.gen.csproj" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <Reference Include="Microsoft.Extensions.Logging.Abstractions.dll" />
+        <Reference Include="System.Security.Principal.Windows.dll" />
+        <Reference Include="System.Text.Json.dll" />
+    </ItemGroup>
+</Project>
