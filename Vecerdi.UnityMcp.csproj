@@ -9,9 +9,9 @@
     </ItemGroup>
 
     <ItemGroup>
-        <ProjectReference Include="../Vecerdi.Extensions.DependencyInjection/Lifetime/Vecerdi.Extensions.Lifetime.csproj" />
-        <ProjectReference Include="../Vecerdi.Extensions.Logging/Vecerdi.Extensions.Logging.csproj" />
-        <ProjectReference Include="../Vecerdi.Extensions.UnityCore/Core/Vecerdi.Extensions.Core.csproj" />
+        <ProjectReference Include="../Vecerdi.Extensions.DependencyInjection/Vecerdi.Extensions.Lifetime/Vecerdi.Extensions.Lifetime.csproj" />
+        <ProjectReference Include="../Vecerdi.Extensions.Logging/Vecerdi.Extensions.Logging/Vecerdi.Extensions.Logging.csproj" />
+        <ProjectReference Include="../Vecerdi.Extensions.UnityCore/Vecerdi.Extensions.Core/Vecerdi.Extensions.Core.csproj" />
     </ItemGroup>
 
     <ItemGroup>
