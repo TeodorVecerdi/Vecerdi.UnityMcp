@@ -8,7 +8,7 @@ It has two halves that ship together in this repository:
 
 | Part                   | What it is                                                                                                  |
 |------------------------|-------------------------------------------------------------------------------------------------------------|
-| Editor plugin (root)   | An editor-only assembly (`Vecerdi.UnityMcp.asmdef`) that hosts a WebSocket server inside the editor, registers each running editor in a discovery file, and advertises its commands as MCP tools |
+| Editor plugin (root)   | An editor-only project (`Vecerdi.UnityMcp.csproj`) that hosts a WebSocket server inside the editor, registers each running editor in a discovery file, and advertises its commands as MCP tools |
 | Bridge (`Bridge~/`)    | A .NET console app that speaks MCP over stdio to the agent and forwards to the editor. Hidden from Unity by the trailing `~` |
 
 The two talk over a small JSON protocol and change in lockstep, which is why they are versioned
@@ -17,18 +17,15 @@ on the bridge, is in [`Bridge~/README.md`](Bridge~/README.md).
 
 ## Requirements
 
-- One of:
-    - **Unity 6.5 or later** with [UnityRoslynUpdater](https://github.com/DaZombieKiller/UnityRoslynUpdater) to
-      enable modern C# features (C# 13+) on the Mono runtime
-    - **Unity 7 or later**, which runs on CoreCLR and ships the latest C# features out of the box
+- Unity 7, compiling scripts with MSBuild (its default). The projects are hand-written `Unity.Sdk` projects, not assembly definitions, so Unity 6 can't build them.
 - The `Vecerdi.Extensions.Core` assembly from
-  [`Vecerdi.Extensions.UnityCore`](https://github.com/TeodorVecerdi/Vecerdi.Extensions.UnityCore) (`Core/`, no
+  [`Vecerdi.Extensions.UnityCore`](https://github.com/TeodorVecerdi/Vecerdi.Extensions.UnityCore) (`Vecerdi.Extensions.Core/`, no
   engine references), where the server gets its loggers
 - [`Vecerdi.Extensions.Logging`](https://github.com/TeodorVecerdi/Vecerdi.Extensions.Logging), which has the same
   Unity requirements and is what sends those loggers' output to the Unity console
 - The `Vecerdi.Extensions.Lifetime` assembly from
   [`Vecerdi.Extensions.DependencyInjection`](https://github.com/TeodorVecerdi/Vecerdi.Extensions.DependencyInjection)
-  (`Lifetime/`, no references of its own), which suspends the server on a code reload and stops it on quit
+  (`Vecerdi.Extensions.Lifetime/`, no references of its own), which suspends the server on a code reload and stops it on quit
 - The **.NET 11 SDK** to build the bridge, and **PowerShell 7** for its publish script
 
 ## Installation
@@ -36,10 +33,28 @@ on the bridge, is in [`Bridge~/README.md`](Bridge~/README.md).
 1. Put this repository under your project's `Assets/` (as a git submodule, or copied), for example
    `Assets/Scripts/Vecerdi.UnityMcp/`.
 2. Make sure the dependencies listed under Requirements are present in the project.
-3. Optionally add a `csc.rsp` next to the asmdef with your project's compiler conventions
-   (nullable, language version, warnings-as-errors). The file is gitignored here on purpose so each
-   host project keeps its own.
+3. Add the name lookup below to `UnityProject.Build.targets`, so the plugin's references to the other libraries resolve.
 4. [Publish the bridge](#publishing-the-bridge) and [point your MCP client at it](#connecting-a-client).
+
+The plugin names the projects of the other Vecerdi libraries it uses
+(`<UpmProjectReference Include="Vecerdi.Extensions.Core.csproj" />`) instead of giving their paths. Installed through
+the Package Manager, Unity resolves those names itself. Under `Assets/` it doesn't: its list of names covers only
+packages, and a name it doesn't know is dropped without an error, so the build fails on the missing types instead.
+Add this to `UnityProject.Build.targets` at the project root, which Unity imports into every project outside a
+package. It looks up a name Unity left without a path among the projects under `Assets/`, by file name:
+
+```xml
+<Project>
+    <ItemGroup>
+        <_FirstPartyProject Include="$(MSBuildThisFileDirectory)Assets/**/*.csproj" Exclude="$(MSBuildThisFileDirectory)Assets/**/*~/**" />
+        <!-- An item list doesn't expand inside a property function, but metadata that holds one does. -->
+        <UpmProjectReference Update="@(UpmProjectReference)">
+            <_FirstPartyProjects Condition="'%(_HintPath)' == ''">@(_FirstPartyProject)</_FirstPartyProjects>
+            <_HintPath Condition="'%(_HintPath)' == ''">$([System.Text.RegularExpressions.Regex]::Match('%(_FirstPartyProjects)', '[^;]*[\\/]$([System.Text.RegularExpressions.Regex]::Escape('%(Identity)'))(?=;|$)').Value)</_HintPath>
+        </UpmProjectReference>
+    </ItemGroup>
+</Project>
+```
 
 The plugin auto-starts with the editor (`[InitializeOnLoad]`) and shows its status under
 **Window > Unity MCP Server**.
